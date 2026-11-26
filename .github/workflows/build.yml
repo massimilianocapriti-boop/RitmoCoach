@@ -1,0 +1,52 @@
+name: Compila
+
+# Compila app iPhone + Watch su un Mac di GitHub, senza firma:
+# non serve l'account Apple, serve a scoprire subito gli errori nel codice.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: compila-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: App iPhone + Watch (senza firma)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Genera il progetto Xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Compila
+        run: |
+          xcodebuild build \
+            -quiet \
+            -project RitmoCoach.xcodeproj \
+            -scheme RitmoCoach \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Controlla che l'app Watch sia dentro l'app iPhone
+        run: |
+          app="build/Build/Products/Debug-iphoneos/RitmoCoach.app"
+          if [ -d "$app/Watch/RitmoCoachWatch.app" ]; then
+            echo "App Watch incorporata correttamente."
+          else
+            echo "::error::L'app Watch non è stata copiata dentro RitmoCoach.app/Watch"
+            find "$app" -maxdepth 2
+            exit 1
+          fi

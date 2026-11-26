@@ -1,0 +1,18 @@
+name: Test logica coach
+
+# Gira su Linux (veloce e gratuito): verifica zone cardiache e decisioni del coach.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: swift:latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test di RitmoCore
+        run: swift test --package-path RitmoCore

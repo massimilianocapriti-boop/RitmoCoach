@@ -1,0 +1,104 @@
+import Foundation
+import HealthKit
+import Observation
+
+struct WorkoutRecord: Identifiable, Sendable {
+    let id: UUID
+    let start: Date
+    let isRunning: Bool
+    let duration: TimeInterval
+    let distance: Double?
+    let averageHeartRate: Double?
+}
+
+/// Lettura dei dati da Salute: profilo (età, FC a riposo) e allenamenti passati.
+@MainActor
+@Observable
+final class HealthService {
+    private(set) var workouts: [WorkoutRecord] = []
+    private(set) var isLoading = false
+    private(set) var errorMessage: String?
+
+    @ObservationIgnored private let store = HKHealthStore()
+
+    var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
+
+    func requestAuthorization() async {
+        guard isAvailable else {
+            errorMessage = "Salute non è disponibile su questo dispositivo."
+            return
+        }
+        var read: Set<HKObjectType> = [
+            HKObjectType.workoutType(),
+            HKQuantityType(.heartRate),
+            HKQuantityType(.restingHeartRate),
+            HKQuantityType(.distanceWalkingRunning),
+        ]
+        if let dateOfBirth = HKObjectType.characteristicType(forIdentifier: .dateOfBirth) {
+            read.insert(dateOfBirth)
+        }
+        do {
+            try await store.requestAuthorization(toShare: [HKObjectType.workoutType()], read: read)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Età dalla data di nascita e FC a riposo più recente misurata dal Watch.
+    func importProfileValues() async -> (age: Int?, restingHeartRate: Int?) {
+        await requestAuthorization()
+
+        var age: Int?
+        if let components = try? store.dateOfBirthComponents(),
+           let birthDate = Calendar.current.date(from: components) {
+            age = Calendar.current.dateComponents([.year], from: birthDate, to: .now).year
+        }
+
+        var resting: Int?
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(.restingHeartRate))],
+            sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)],
+            limit: 1
+        )
+        if let sample = try? await descriptor.result(for: store).first {
+            let bpm = sample.quantity.doubleValue(for: .count().unitDivided(by: .minute()))
+            resting = Int(bpm.rounded())
+        }
+        return (age, resting)
+    }
+
+    func loadWorkouts(limit: Int = 30) async {
+        guard isAvailable else { return }
+        isLoading = true
+        defer { isLoading = false }
+
+        let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: [
+            HKQuery.predicateForWorkouts(with: .running),
+            HKQuery.predicateForWorkouts(with: .walking),
+        ])
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.workout(predicate)],
+            sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)],
+            limit: limit
+        )
+
+        do {
+            let results = try await descriptor.result(for: store)
+            let bpmUnit = HKUnit.count().unitDivided(by: .minute())
+            workouts = results.map { workout in
+                WorkoutRecord(
+                    id: workout.uuid,
+                    start: workout.startDate,
+                    isRunning: workout.workoutActivityType == .running,
+                    duration: workout.duration,
+                    distance: workout.statistics(for: HKQuantityType(.distanceWalkingRunning))?
+                        .sumQuantity()?.doubleValue(for: .meter()),
+                    averageHeartRate: workout.statistics(for: HKQuantityType(.heartRate))?
+                        .averageQuantity()?.doubleValue(for: bpmUnit)
+                )
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

@@ -1,0 +1,25 @@
+# Generati da XcodeGen
+*.xcodeproj/
+iOS/Info.plist
+iOS/RitmoCoach.entitlements
+Watch/Info.plist
+Watch/RitmoCoachWatch.entitlements
+
+# Build
+build/
+DerivedData/
+.build/
+.swiftpm/
+xcuserdata/
+
+# Materiale di firma: non va MAI nel repository
+*.p12
+*.p8
+*.key
+*.cer
+*.pem
+*.csr
+*.certSigningRequest
+*.mobileprovision
+
+.DS_Store

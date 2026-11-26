@@ -1,0 +1,85 @@
+# RitmoCoach
+
+App iPhone + Apple Watch che legge il battito cardiaco mentre corri o cammini e ti dice se **aumentare**, **diminuire** o **mantenere** il ritmo.
+
+- **Apple Watch** – avvia l'allenamento, legge battito, distanza, passo ed energia in tempo reale e ti guida con vibrazioni e voce. Funziona anche senza iPhone dietro.
+- **iPhone** – profilo cardiaco (età, FC a riposo, FC massima, limite di sicurezza), zone, preferenze del coach e storico degli allenamenti da Salute.
+
+## Struttura
+
+```
+RitmoCoach/
+├── RitmoCore/          pacchetto Swift condiviso: zone cardiache, logica del coach, impostazioni (+ test)
+├── Watch/              app watchOS: sessione HealthKit, coach in tempo reale, schermate
+├── iOS/                app iPhone: profilo, zone, storico, sincronizzazione col Watch
+├── project.yml         descrizione del progetto Xcode (generato con XcodeGen)
+├── .github/workflows/  test, compilazione e invio a TestFlight su GitHub
+└── scripts/            preparazione di certificato e segreti per la firma
+```
+
+Requisiti dei dispositivi: iPhone con iOS 17+ e Apple Watch con watchOS 10+.
+
+## Compilare senza Mac
+
+Il progetto Xcode non è nel repository: viene generato da [project.yml](project.yml) con [XcodeGen](https://github.com/yonaskolb/XcodeGen). La compilazione avviene su GitHub, nella scheda **Actions**:
+
+| Automazione | Quando parte | Cosa fa | Serve l'account Apple? |
+|---|---|---|---|
+| Test logica coach | a ogni push | test di `RitmoCore` su Linux | no |
+| Compila | a ogni push su `main` | compila app iPhone + Watch su un Mac di GitHub, senza firma | no |
+| TestFlight | a mano (*Run workflow*) | firma l'app e la carica su TestFlight | sì |
+
+Per installare l'app su iPhone e Watch segui [GUIDA-TESTFLIGHT.md](GUIDA-TESTFLIGHT.md).
+
+Con un Mac: `brew install xcodegen && xcodegen generate`, poi apri `RitmoCoach.xcodeproj`. Il simulatore del Watch genera un battito finto durante gli allenamenti: va bene per provare le schermate, ma il coach va provato su strada col Watch vero.
+
+## Test della logica del coach
+
+La logica è in `RitmoCore` e non dipende da HealthKit, quindi si testa senza dispositivi:
+
+```bash
+cd RitmoCore
+swift test
+```
+
+I test simulano flussi di battito (in zona, sopra zona, riscaldamento, sovracorrezione, battito pericoloso, corsa/cammino) e verificano quali indicazioni escono e quando.
+
+## Come decide il coach
+
+Le zone si calcolano con il metodo **Karvonen** (riserva cardiaca = FC max − FC a riposo). La FC max, se non misurata, è stimata con la formula di Tanaka (208 − 0,7 × età).
+
+| Allenamento | Obiettivo (% riserva cardiaca) | Attività |
+|---|---|---|
+| Camminata | 45–60% | cammino |
+| Camminata veloce | 55–68% | cammino |
+| Corsa e cammino | corri fino al 75%, cammina fino al 60% | alterna |
+| Corsa lenta | 60–70% (zona 2) | corsa |
+| Corsa media | 70–80% (zona 3) | corsa |
+| Corsa a soglia | 80–88% (zona 4) | corsa |
+
+Regole principali (in `CoachEngine.swift`):
+
+- **Sicurezza prima di tutto**: sopra il limite (95% della FC max, oppure quello impostato dal medico) il Watch dice *"fermati e cammina"* e lo ripete ogni 20 s.
+- **Media del battito** sugli ultimi secondi, per ignorare gli sbalzi del sensore.
+- **Tolleranza di ±3 bpm** fuori dall'obiettivo prima di intervenire.
+- **Riscaldamento** (5 min, regolabile): non ti chiede di accelerare all'inizio.
+- **Ritardo del cuore**: dopo un'indicazione aspetta 45 s prima di dare quella opposta, e ripete la stessa solo dopo 90 s.
+- **Tendenza**: se il battito sta già tornando verso la zona (±4 bpm/min), non dice niente.
+- **"Sei in zona"** viene detto una volta sola, dopo 10 s stabili dentro l'obiettivo.
+
+Vibrazioni: ⬆️ accelera, ⬇️ rallenta, ✅ in zona, 🔔 cambio corsa/cammino, ❗ doppia vibrazione forte per fermarsi.
+
+## Cosa si può leggere dal Watch in tempo reale
+
+Durante un allenamento Apple Watch fornisce alle app **battito**, **distanza**, **velocità di corsa** ed **energia attiva**. Saturazione dell'ossigeno, variabilità cardiaca ed ECG vengono misurati solo in momenti specifici e non sono disponibili in tempo reale, quindi il coach si basa sul battito.
+
+## Prossimi passi possibili
+
+- Vista live sull'iPhone durante l'allenamento (mirroring della sessione, iOS 17+).
+- Complicazione / Smart Stack per avviare l'allenamento dal quadrante.
+- Allenamenti personalizzati (intervalli, obiettivo di passo oltre che di battito).
+- Grafico del battito nello storico con le zone colorate.
+
+---
+
+RitmoCoach non è un dispositivo medico. Se hai patologie cardiache o dubbi, parla con il medico prima di allenarti e imposta nel profilo il limite che ti indica.
