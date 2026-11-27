@@ -2,6 +2,9 @@ name: TestFlight
 
 # Firma l'app e la carica su TestFlight. Si avvia a mano dalla scheda Actions
 # ("Run workflow") dopo aver inserito i segreti descritti in GUIDA-TESTFLIGHT.md.
+#
+# Ogni problema viene scritto anche come annotazione (::error::): si legge nel
+# riepilogo dell'esecuzione senza aprire i log.
 on:
   workflow_dispatch:
 
@@ -15,8 +18,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
+      # Controlla tutti i segreti prima di usare minuti di compilazione.
+      # I valori incollati a mano vengono ripuliti da spazi e a capo, poi
+      # salvati in $RUNNER_TEMP/firma per i passi successivi.
       - name: Controlla i segreti
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -29,15 +35,78 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
+          set -uo pipefail
+          dir="$RUNNER_TEMP/firma"
+          mkdir -p "$dir"
+          problems=0
+          err() { echo "::error::$*"; problems=$((problems + 1)); }
+          clean() { printf '%s' "$1" | tr -d '[:space:]'; }
+
           missing=""
           for name in APPLE_TEAM_ID APP_BUNDLE_ID DIST_CERT_P12_BASE64 DIST_CERT_P12_PASSWORD \
                       PROFILE_IOS_BASE64 PROFILE_WATCH_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
-            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+            if [ -z "$(clean "${!name}")" ]; then missing="$missing $name"; fi
           done
           if [ -n "$missing" ]; then
-            echo "::error::Segreti mancanti:$missing (vedi GUIDA-TESTFLIGHT.md)"
+            echo "::error::Segreti mancanti o vuoti:$missing (vedi GUIDA-TESTFLIGHT.md)"
             exit 1
           fi
+
+          TEAM_ID=$(clean "$APPLE_TEAM_ID")
+          BUNDLE_ID=$(clean "$APP_BUNDLE_ID")
+          KEY_ID=$(clean "$ASC_KEY_ID")
+          ISSUER_ID=$(clean "$ASC_ISSUER_ID")
+          P12_PASSWORD=$(clean "$DIST_CERT_P12_PASSWORD")
+          for value in "$TEAM_ID" "$BUNDLE_ID" "$KEY_ID" "$ISSUER_ID" "$P12_PASSWORD"; do
+            echo "::add-mask::$value"
+          done
+
+          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] \
+            || err "APPLE_TEAM_ID non valido: servono 10 caratteri, lettere maiuscole e numeri."
+          [[ "$BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] \
+            || err "APP_BUNDLE_ID non valido: deve essere nel formato it.nome.ritmocoach."
+          [[ "$KEY_ID" =~ ^[A-Z0-9]{10}$ ]] \
+            || err "ASC_KEY_ID non valido: servono 10 caratteri, lettere maiuscole e numeri."
+          [[ "$ISSUER_ID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] \
+            || err "ASC_ISSUER_ID non valido: deve essere nel formato xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx."
+          if grep -q 'BEGIN PRIVATE KEY' <<<"$ASC_KEY_P8" && grep -q 'END PRIVATE KEY' <<<"$ASC_KEY_P8"; then
+            printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$dir/AuthKey.p8"
+          else
+            err "ASC_KEY_P8 incompleto: incolla tutto il file, dalla riga BEGIN PRIVATE KEY alla riga END PRIVATE KEY."
+          fi
+
+          if ! clean "$DIST_CERT_P12_BASE64" | base64 --decode > "$dir/cert.p12" 2>/dev/null \
+             || [ ! -s "$dir/cert.p12" ]; then
+            err "DIST_CERT_P12_BASE64 non valido: incolla di nuovo tutto il contenuto del file DIST_CERT_P12_BASE64."
+          fi
+          printf '%s' "$P12_PASSWORD" > "$dir/p12-password"
+
+          # Decodifica un profilo e controlla che sia per il bundle giusto.
+          check_profile() {
+            local secret="$1" label="$2" expected="$3"
+            local file="$dir/$label.mobileprovision" app_id
+            if ! clean "${!secret}" | base64 --decode > "$file" 2>/dev/null || [ ! -s "$file" ] \
+               || ! security cms -D -i "$file" > "$file.plist" 2>/dev/null; then
+              err "$secret non è un profilo valido: incolla di nuovo tutto il contenuto del file $secret."
+              return
+            fi
+            app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$file.plist" 2>/dev/null || true)
+            if [ "$app_id" != "$TEAM_ID.$expected" ]; then
+              err "$secret è il profilo di '$app_id', ma serve quello di '$TEAM_ID.$expected' (PROFILE_IOS_BASE64 e PROFILE_WATCH_BASE64 sono forse scambiati?)."
+            fi
+          }
+          check_profile PROFILE_IOS_BASE64 ios "$BUNDLE_ID"
+          check_profile PROFILE_WATCH_BASE64 watch "$BUNDLE_ID.watchkitapp"
+
+          if [ "$problems" -gt 0 ]; then exit 1; fi
+          {
+            echo "FIRMA_DIR=$dir"
+            echo "TEAM_ID=$TEAM_ID"
+            echo "BUNDLE_ID=$BUNDLE_ID"
+            echo "KEY_ID=$KEY_ID"
+            echo "ISSUER_ID=$ISSUER_ID"
+          } >> "$GITHUB_ENV"
+          echo "Segreti: tutti presenti e validi."
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -49,76 +118,67 @@ jobs:
           xcodegen generate
 
       - name: Installa certificato e profili
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
-          P12_BASE64: ${{ secrets.DIST_CERT_P12_BASE64 }}
-          P12_PASSWORD: ${{ secrets.DIST_CERT_P12_PASSWORD }}
-          PROFILE_IOS_BASE64: ${{ secrets.PROFILE_IOS_BASE64 }}
-          PROFILE_WATCH_BASE64: ${{ secrets.PROFILE_WATCH_BASE64 }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'echo "::error::Comando fallito alla riga $LINENO: $BASH_COMMAND"' ERR
 
           # Portachiavi temporaneo con il certificato di distribuzione
           KEYCHAIN="$RUNNER_TEMP/firma.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
-          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          if ! security import "$FIRMA_DIR/cert.p12" -P "$(cat "$FIRMA_DIR/p12-password")" \
+                 -A -t cert -f pkcs12 -k "$KEYCHAIN"; then
+            echo "::error::Il certificato non si apre: DIST_CERT_P12_PASSWORD e DIST_CERT_P12_BASE64 devono venire dalla stessa esecuzione di prepara-segreti.sh. Incollali di nuovo tutti e due."
+            exit 1
+          fi
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          rm "$RUNNER_TEMP/cert.p12"
 
-          # Installa un profilo, controlla che sia per il bundle giusto e stampa il suo UUID
-          install_profile() {
-            local base64_value="$1" label="$2" bundle="$3"
-            local file="$RUNNER_TEMP/$label.mobileprovision" plist="$RUNNER_TEMP/$label.plist"
-            echo "$base64_value" | base64 --decode > "$file"
-            security cms -D -i "$file" > "$plist"
-            local uuid app_id
-            uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$plist")
-            app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$plist")
-            if [ "$app_id" != "$TEAM_ID.$bundle" ]; then
-              echo "ERRORE: il profilo $label è per '$app_id', ma serve '$TEAM_ID.$bundle'" >&2
-              return 1
-            fi
-            for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" \
-                       "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
-              mkdir -p "$dir"
-              cp "$file" "$dir/$uuid.mobileprovision"
+          # Profili: installati con il loro UUID nelle cartelle dove Xcode li cerca
+          for label in ios watch; do
+            file="$FIRMA_DIR/$label.mobileprovision"
+            uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$file.plist")
+            for d in "$HOME/Library/MobileDevice/Provisioning Profiles" \
+                     "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+              mkdir -p "$d"
+              cp "$file" "$d/$uuid.mobileprovision"
             done
-            echo "$uuid"
-          }
-
-          IOS_PROFILE=$(install_profile "$PROFILE_IOS_BASE64" ios "$APP_BUNDLE_ID")
-          WATCH_PROFILE=$(install_profile "$PROFILE_WATCH_BASE64" watch "$APP_BUNDLE_ID.watchkitapp")
-          {
-            echo "KEYCHAIN=$KEYCHAIN"
-            echo "IOS_PROFILE=$IOS_PROFILE"
-            echo "WATCH_PROFILE=$WATCH_PROFILE"
-          } >> "$GITHUB_ENV"
+            if [ "$label" = ios ]; then
+              echo "IOS_PROFILE=$uuid" >> "$GITHUB_ENV"
+            else
+              echo "WATCH_PROFILE=$uuid" >> "$GITHUB_ENV"
+            fi
+          done
+          echo "Certificato e profili installati."
 
       - name: Compila e archivia
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
         run: |
-          set -euo pipefail
-          xcodebuild archive \
-            -quiet \
-            -project RitmoCoach.xcodeproj \
-            -scheme RitmoCoach \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/RitmoCoach.xcarchive" \
-            DEVELOPMENT_TEAM="$TEAM_ID" \
-            APP_BUNDLE_ID="$APP_BUNDLE_ID" \
-            IOS_PROFILE_SPECIFIER="$IOS_PROFILE" \
-            WATCH_PROFILE_SPECIFIER="$WATCH_PROFILE" \
-            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
-            OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN"
+          set -Eeuo pipefail
+          trap 'echo "::error::Comando fallito alla riga $LINENO: $BASH_COMMAND"' ERR
+          log="$RUNNER_TEMP/archive.log"
+          if ! xcodebuild archive \
+              -quiet \
+              -project RitmoCoach.xcodeproj \
+              -scheme RitmoCoach \
+              -configuration Release \
+              -destination 'generic/platform=iOS' \
+              -archivePath "$RUNNER_TEMP/RitmoCoach.xcarchive" \
+              DEVELOPMENT_TEAM="$TEAM_ID" \
+              APP_BUNDLE_ID="$BUNDLE_ID" \
+              IOS_PROFILE_SPECIFIER="$IOS_PROFILE" \
+              WATCH_PROFILE_SPECIFIER="$WATCH_PROFILE" \
+              CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+              OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN" > "$log" 2>&1; then
+            { grep -E 'error:|error -|ERROR' "$log" | awk '!seen[$0]++' | head -n 15 \
+                | while IFS= read -r line; do echo "::error::${line//%/%25}"; done; } || true
+            echo "--- ultime righe ---"
+            tail -n 80 "$log"
+            exit 1
+          fi
+          cat "$log"
 
           app="$RUNNER_TEMP/RitmoCoach.xcarchive/Products/Applications/RitmoCoach.app"
           if [ ! -d "$app/Watch/RitmoCoachWatch.app" ]; then
@@ -128,16 +188,11 @@ jobs:
           echo "Archivio pronto, build numero $GITHUB_RUN_NUMBER."
 
       - name: Carica su App Store Connect
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          set -euo pipefail
-          KEY_PATH="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
+          set -Eeuo pipefail
+          trap 'echo "::error::Comando fallito alla riga $LINENO: $BASH_COMMAND"' ERR
+          KEY_PATH="$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          cp "$FIRMA_DIR/AuthKey.p8" "$KEY_PATH"
 
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -151,8 +206,8 @@ jobs:
             <key>signingCertificate</key><string>Apple Distribution</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>$APP_BUNDLE_ID</key><string>$IOS_PROFILE</string>
-              <key>$APP_BUNDLE_ID.watchkitapp</key><string>$WATCH_PROFILE</string>
+              <key>$BUNDLE_ID</key><string>$IOS_PROFILE</string>
+              <key>$BUNDLE_ID.watchkitapp</key><string>$WATCH_PROFILE</string>
             </dict>
             <key>manageAppVersionAndBuildNumber</key><false/>
             <key>uploadSymbols</key><true/>
@@ -160,15 +215,23 @@ jobs:
           </plist>
           EOF
 
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/RitmoCoach.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-
+          log="$RUNNER_TEMP/export.log"
+          if ! xcodebuild -exportArchive \
+              -archivePath "$RUNNER_TEMP/RitmoCoach.xcarchive" \
+              -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+              -exportPath "$RUNNER_TEMP/export" \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$KEY_PATH" \
+              -authenticationKeyID "$KEY_ID" \
+              -authenticationKeyIssuerID "$ISSUER_ID" > "$log" 2>&1; then
+            { grep -E 'error|Error Domain|ITMS-|NSLocalizedDescription|NSLocalizedFailureReason' "$log" \
+                | awk '!seen[$0]++' | head -n 15 \
+                | while IFS= read -r line; do echo "::error::${line//%/%25}"; done; } || true
+            echo "--- ultime righe ---"
+            tail -n 80 "$log"
+            exit 1
+          fi
+          tail -n 20 "$log"
           rm -f "$KEY_PATH"
           echo "Caricata! Tra 10–30 minuti la build compare in App Store Connect → TestFlight."
 
@@ -176,3 +239,4 @@ jobs:
         if: always()
         run: |
           if [ -n "${KEYCHAIN:-}" ]; then security delete-keychain "$KEYCHAIN" || true; fi
+          rm -rf "$RUNNER_TEMP/firma" "$RUNNER_TEMP"/AuthKey_*.p8
