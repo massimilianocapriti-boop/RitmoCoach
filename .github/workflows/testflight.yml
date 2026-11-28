@@ -61,6 +61,17 @@ jobs:
             echo "::add-mask::$value"
           done
 
+          # Se un segreto contiene il proprio nome, GitHub nasconde quel nome con ***
+          # nei messaggi: uno spazio invisibile dopo la prima lettera lo lascia leggibile.
+          show() { printf '%s\xe2\x80\x8b%s' "${1:0:1}" "${1:1}"; }
+          for name in APPLE_TEAM_ID APP_BUNDLE_ID DIST_CERT_P12_BASE64 DIST_CERT_P12_PASSWORD \
+                      PROFILE_IOS_BASE64 PROFILE_WATCH_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ "$(clean "${!name}")" = "$name" ]; then
+              err "Nel segreto $(show "$name") c'è scritto il suo nome: va incollato invece il contenuto del file con lo stesso nome."
+            fi
+          done
+          [[ "$P12_PASSWORD" =~ ^[0-9a-f]{32}$ ]] \
+            || err "$(show DIST_CERT_P12_PASSWORD) non valido: deve essere il contenuto del file con lo stesso nome (32 caratteri, numeri e lettere a-f)."
           [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] \
             || err "APPLE_TEAM_ID non valido: servono 10 caratteri, lettere maiuscole e numeri."
           [[ "$BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] \
