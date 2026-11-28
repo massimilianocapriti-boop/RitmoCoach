@@ -1,15 +1,47 @@
 import SwiftUI
+import HealthKit
+import WatchKit
+import RitmoCore
 
 @main
 struct RitmoCoachWatchApp: App {
-    @State private var workoutManager = WorkoutManager()
-    @State private var settingsStore = WatchSettingsStore()
+    @WKApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environment(workoutManager)
-                .environment(settingsStore)
+                .environment(appDelegate.workoutManager)
+                .environment(appDelegate.settingsStore)
+        }
+    }
+}
+
+/// Riceve dal sistema le richieste di avvio arrivate dall'iPhone: watchOS apre
+/// l'app (anche in background) e chiama `handle(_:)` con il tipo di attività.
+@MainActor
+final class AppDelegate: NSObject, WKApplicationDelegate {
+    let workoutManager = WorkoutManager()
+    let settingsStore = WatchSettingsStore()
+
+    override init() {
+        super.init()
+        settingsStore.onStartRequest = { [weak self] request in
+            guard let self else { return }
+            self.workoutManager.adopt(request, settings: self.settingsStore.settings)
+        }
+    }
+
+    func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
+        Task {
+            await workoutManager.startFromPhone(
+                configuration: workoutConfiguration,
+                settings: settingsStore.settings,
+                request: settingsStore.startRequest
+            )
+            // La scelta dell'iPhone può essere arrivata mentre la sessione partiva.
+            if let request = settingsStore.startRequest {
+                workoutManager.adopt(request, settings: settingsStore.settings)
+            }
         }
     }
 }

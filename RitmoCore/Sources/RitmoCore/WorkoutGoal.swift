@@ -66,6 +66,12 @@ public enum WorkoutGoal: String, Codable, CaseIterable, Identifiable, Sendable {
         self == .runWalk ? .runWalk : .steady
     }
 
+    /// Allenamento da usare quando si conosce solo l'attività: per esempio se il
+    /// Watch viene avviato dall'iPhone prima che arrivi la scelta precisa.
+    public static func defaultGoal(for activity: ActivityKind) -> WorkoutGoal {
+        activity == .running ? .easyRun : .briskWalk
+    }
+
     /// Intervallo obiettivo come frazione della riserva cardiaca.
     /// Per "corsa e cammino": limite basso = riparti a correre, limite alto = passa al cammino.
     public var reserveRange: ClosedRange<Double> {

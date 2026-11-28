@@ -1,6 +1,15 @@
 import Foundation
 import HealthKit
 import Observation
+import RitmoCore
+
+enum WatchStartError: LocalizedError {
+    case noResponse
+
+    var errorDescription: String? {
+        "il Watch non ha risposto"
+    }
+}
 
 struct WorkoutRecord: Identifiable, Sendable {
     let id: UUID
@@ -65,6 +74,25 @@ final class HealthService {
             resting = Int(bpm.rounded())
         }
         return (age, resting)
+    }
+
+    /// Apre l'app sul Watch e le chiede di avviare un allenamento di questo tipo.
+    /// L'allenamento preciso lo manda `SettingsStore.sendStartRequest(for:)`.
+    func startWatchWorkout(for goal: WorkoutGoal) async throws {
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = goal.activity == .running ? .running : .walking
+        configuration.locationType = .outdoor
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            store.startWatchApp(with: configuration) { success, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if success {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: WatchStartError.noResponse)
+                }
+            }
+        }
     }
 
     func loadWorkouts(limit: Int = 30) async {

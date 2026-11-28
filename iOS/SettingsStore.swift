@@ -47,6 +47,23 @@ final class SettingsStore: NSObject {
             watchStatus = "Errore di sincronizzazione"
         }
     }
+
+    /// Dice al Watch quale allenamento avviare. Va nel contesto, che arriva anche se
+    /// l'app sul Watch è chiusa, e se il Watch è raggiungibile anche in un messaggio immediato.
+    func sendStartRequest(for goal: WorkoutGoal) {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled,
+              let requestData = try? StartRequest(goal: goal).encoded(),
+              let settingsData = try? settings.encoded() else { return }
+        try? session.updateApplicationContext([
+            AppSettings.contextKey: settingsData,
+            StartRequest.contextKey: requestData,
+        ])
+        if session.isReachable {
+            session.sendMessage([StartRequest.contextKey: requestData], replyHandler: nil, errorHandler: nil)
+        }
+    }
 }
 
 extension SettingsStore: WCSessionDelegate {

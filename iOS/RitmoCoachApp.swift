@@ -19,6 +19,8 @@ struct ContentView: View {
 
     var body: some View {
         TabView {
+            StartWorkoutView()
+                .tabItem { Label("Allenamento", systemImage: "figure.run") }
             ProfileView()
                 .tabItem { Label("Profilo", systemImage: "person.crop.circle") }
             ZonesView()

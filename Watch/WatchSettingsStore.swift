@@ -3,11 +3,16 @@ import Observation
 import WatchConnectivity
 import RitmoCore
 
-/// Riceve dall'iPhone profilo e preferenze, e li conserva sul Watch.
+/// Riceve dall'iPhone profilo, preferenze e richieste di avvio, e conserva le impostazioni sul Watch.
 @MainActor
 @Observable
 final class WatchSettingsStore: NSObject {
     private(set) var settings: AppSettings
+    /// Ultimo allenamento chiesto dall'iPhone.
+    private(set) var startRequest: StartRequest?
+
+    /// Chiamato quando arriva una nuova richiesta di avvio dall'iPhone.
+    @ObservationIgnored var onStartRequest: ((StartRequest) -> Void)?
 
     override init() {
         settings = AppSettings.load()
@@ -18,10 +23,19 @@ final class WatchSettingsStore: NSObject {
         }
     }
 
-    fileprivate func apply(_ data: Data) {
-        guard let received = try? AppSettings.decoded(from: data), received != settings else { return }
-        settings = received
-        received.save()
+    fileprivate func receive(settings settingsData: Data?, start startData: Data?) {
+        if let settingsData,
+           let received = try? AppSettings.decoded(from: settingsData),
+           received != settings {
+            settings = received
+            received.save()
+        }
+        if let startData,
+           let request = try? StartRequest.decoded(from: startData),
+           request != startRequest {
+            startRequest = request
+            onStartRequest?(request)
+        }
     }
 }
 
@@ -31,16 +45,26 @@ extension WatchSettingsStore: WCSessionDelegate {
         activationDidCompleteWith activationState: WCSessionActivationState,
         error: Error?
     ) {
-        guard let data = session.receivedApplicationContext[AppSettings.contextKey] as? Data else { return }
+        let context = session.receivedApplicationContext
+        let settingsData = context[AppSettings.contextKey] as? Data
+        let startData = context[StartRequest.contextKey] as? Data
         Task { @MainActor in
-            self.apply(data)
+            self.receive(settings: settingsData, start: startData)
         }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        guard let data = applicationContext[AppSettings.contextKey] as? Data else { return }
+        let settingsData = applicationContext[AppSettings.contextKey] as? Data
+        let startData = applicationContext[StartRequest.contextKey] as? Data
         Task { @MainActor in
-            self.apply(data)
+            self.receive(settings: settingsData, start: startData)
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        let startData = message[StartRequest.contextKey] as? Data
+        Task { @MainActor in
+            self.receive(settings: nil, start: startData)
         }
     }
 }

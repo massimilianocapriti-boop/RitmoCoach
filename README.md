@@ -3,7 +3,15 @@
 App iPhone + Apple Watch che legge il battito cardiaco mentre corri o cammini e ti dice se **aumentare**, **diminuire** o **mantenere** il ritmo.
 
 - **Apple Watch** – avvia l'allenamento, legge battito, distanza, passo ed energia in tempo reale e ti guida con vibrazioni e voce. Funziona anche senza iPhone dietro.
-- **iPhone** – profilo cardiaco (età, FC a riposo, FC massima, limite di sicurezza), zone, preferenze del coach e storico degli allenamenti da Salute.
+- **iPhone** – avvio dell'allenamento sul Watch, profilo cardiaco (età, FC a riposo, FC massima, limite di sicurezza), zone, preferenze del coach e storico degli allenamenti da Salute.
+
+### Avvio dall'iPhone
+
+Nella scheda **Allenamento** dell'iPhone si sceglie l'allenamento e lo si avvia sul Watch:
+
+1. l'iPhone manda al Watch l'allenamento scelto con WatchConnectivity (contesto + messaggio immediato);
+2. poi apre l'app sul Watch con `HKHealthStore.startWatchApp(with:)`, che trasmette solo "corsa" o "camminata";
+3. il Watch parte subito: se la scelta precisa non è ancora arrivata usa un allenamento provvisorio della stessa attività (corsa lenta o camminata veloce) e lo sostituisce appena arriva, entro un minuto, senza fermare la sessione.
 
 ## Struttura
 

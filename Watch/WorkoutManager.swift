@@ -43,6 +43,9 @@ final class WorkoutManager: NSObject {
     @ObservationIgnored private(set) var builder: HKLiveWorkoutBuilder?
     @ObservationIgnored private let feedback = CoachFeedback()
     @ObservationIgnored private var distanceSamples: [(date: Date, meters: Double)] = []
+    /// Dopo un avvio dall'iPhone, fino a quando si può ancora sostituire
+    /// l'allenamento provvisorio con quello scelto sull'iPhone.
+    @ObservationIgnored private var provisionalGoalUntil: Date?
 
     // MARK: - Autorizzazioni
 
@@ -67,6 +70,7 @@ final class WorkoutManager: NSObject {
 
     func start(goal: WorkoutGoal, settings: AppSettings) async {
         guard session == nil else { return }
+        provisionalGoalUntil = nil
 
         let configuration = HKWorkoutConfiguration()
         configuration.activityType = goal.activity == .running ? .running : .walking
@@ -99,6 +103,36 @@ final class WorkoutManager: NSObject {
         }
     }
 
+    /// Avvio chiesto dall'iPhone. HealthKit dice solo se è corsa o camminata: se la
+    /// scelta precisa non è ancora arrivata, parte con un allenamento provvisorio
+    /// della stessa attività e lo sostituisce appena arriva (vedi `adopt`).
+    func startFromPhone(configuration: HKWorkoutConfiguration, settings: AppSettings, request: StartRequest?) async {
+        guard session == nil else { return }
+        let activity: ActivityKind = configuration.activityType == .walking ? .walking : .running
+        if let request, request.isFresh(), request.goal.activity == activity {
+            await start(goal: request.goal, settings: settings)
+        } else {
+            await start(goal: .defaultGoal(for: activity), settings: settings)
+            if session != nil {
+                provisionalGoalUntil = Date().addingTimeInterval(60)
+            }
+        }
+    }
+
+    /// È arrivato l'allenamento scelto sull'iPhone: se quello in corso è provvisorio,
+    /// aggiorna obiettivo e coach senza fermare la sessione.
+    func adopt(_ request: StartRequest, settings: AppSettings) {
+        guard let current = goal,
+              let until = provisionalGoalUntil, Date() < until,
+              request.isFresh(),
+              request.goal.activity == current.activity else { return }
+        provisionalGoalUntil = nil
+        guard request.goal != current else { return }
+        goal = request.goal
+        coach = CoachEngine(configuration: request.goal.configuration(for: settings.profile, preferences: settings.preferences))
+        lastCue = nil
+    }
+
     func togglePause() {
         switch sessionState {
         case .running: session?.pause()
@@ -112,6 +146,7 @@ final class WorkoutManager: NSObject {
     }
 
     func dismissSummary() {
+        provisionalGoalUntil = nil
         summary = nil
         goal = nil
         coach = nil
