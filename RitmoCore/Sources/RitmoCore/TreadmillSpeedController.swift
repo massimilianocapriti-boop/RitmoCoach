@@ -71,7 +71,7 @@ public struct SpeedChange: Equatable, Sendable {
 /// Regole di sicurezza:
 /// - non avvia e non ferma mai il nastro: cambia solo la velocità mentre gira;
 /// - non supera mai `maxSpeed`;
-/// - cambia di 0,3 km/h (0,5 se il battito è lontano) e al massimo ogni 45 s, perché il
+/// - cambia sempre di 0,5 km/h (scelta dell'utente) e al massimo ogni 45 s, perché il
 ///   cuore reagisce con 30–60 s di ritardo;
 /// - accelera solo quando il coach lo permette (fine riscaldamento, fasi di lavoro);
 /// - se il battito supera il limite di sicurezza scende subito a `safeSpeed`, sempre;
@@ -82,10 +82,8 @@ public struct TreadmillSpeedController: Sendable {
     public var preferences: TreadmillPreferences
 
     public var minimumSpeed = 2.0
-    public var smallStep = 0.3
-    public var largeStep = 0.5
-    /// Oltre questa distanza dall'obiettivo (bpm) il passo è più grande.
-    public var largeErrorThreshold = 10.0
+    /// Ogni cambio, in su o in giù.
+    public var speedStep = 0.5
     public var adjustInterval: TimeInterval = 45
     public var safetyRepeat: TimeInterval = 20
     public var manualPause: TimeInterval = 120
@@ -167,15 +165,16 @@ public struct TreadmillSpeedController: Sendable {
         let lower = coach.target.lowerBound - coach.hysteresis
         if bpm > upper {
             guard coach.slowDownAllowed, coach.trend > -coach.trendThreshold else { return nil }
-            let step = bpm - upper > largeErrorThreshold ? largeStep : smallStep
-            let next = max(currentSpeed - step, lowest)
+            let next = max(currentSpeed - speedStep, lowest)
             guard next < currentSpeed - 0.05 else { return nil }
             return command(next, .slower, at: date)
         }
         if bpm < lower {
-            guard coach.speedUpAllowed, coach.trend < coach.trendThreshold else { return nil }
-            let step = lower - bpm > largeErrorThreshold ? largeStep : smallStep
-            let next = min(currentSpeed + step, highest)
+            // Con la velocità scelta per la fase si torna alla massima scelta in ogni tipo di
+            // fase (non è accelerare oltre il piano); altrimenti valgono le regole del coach.
+            let mayRise = stepRange != nil ? coach.slowDownAllowed : coach.speedUpAllowed
+            guard mayRise, coach.trend < coach.trendThreshold else { return nil }
+            let next = min(currentSpeed + speedStep, highest)
             guard next > currentSpeed + 0.05 else { return nil }
             return command(next, .faster, at: date)
         }
@@ -220,7 +219,8 @@ public struct TreadmillSpeedController: Sendable {
         var next: Double
         if let remembered = memory[Self.key(for: step)] {
             next = remembered
-        } else if let previous {
+        } else if let previous, !step.intensity.isFree, !previous.intensity.isFree {
+            // Le fasi "Tempo" non hanno una fascia vera: niente stima dagli obiettivi.
             let difference = Self.middle(of: step.target) - Self.middle(of: previous.target)
             next = currentSpeed + difference * speedPerBeat
         } else {

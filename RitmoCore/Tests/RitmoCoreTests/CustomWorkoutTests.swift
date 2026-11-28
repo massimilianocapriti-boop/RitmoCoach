@@ -252,6 +252,44 @@ final class CustomWorkoutTests: XCTestCase {
         XCTAssertEqual(StepSpeed.suggested(for: .walking, maxSpeed: 10), StepSpeed(minimum: 4, maximum: 5))
     }
 
+    /// Obiettivo "Tempo": nessuna fascia, annuncio senza zona, mai "accelera".
+    func testFreeTarget() throws {
+        let run = WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 180), target: .free,
+                              speed: StepSpeed(minimum: 7, maximum: 8))
+        let walk = WorkoutStep(kind: .recovery, activity: .walking, length: .time(seconds: 60), target: .free)
+        let workout = CustomWorkout(name: "Corsa e cammino", blocks: [WorkoutBlock(repeats: 8, steps: [run, walk])])
+        let steps = workout.plannedSteps(for: profile)
+        // Limite di sicurezza 171: rallenta sopra 166 (171 − 5), intervallo interno 156–163.
+        XCTAssertEqual(IntensityTarget.freeCeiling(for: profile), 166)
+        XCTAssertEqual(steps[0].target, 156...163)
+        XCTAssertFalse(steps[0].allowsSpeedUp)
+        XCTAssertEqual(steps[0].targetText, "Senza fascia")
+        XCTAssertEqual(steps[0].announcement, "Ripetuta 1 di 8: corri 3 minuti.")
+        XCTAssertEqual(steps[1].announcement, "Recupero: cammina 1 minuto.")
+        XCTAssertFalse(run.isLimitedBySafety(for: profile))
+        XCTAssertEqual(IntensityTarget.free.sanitized, .free)
+
+        // Il coach: niente "sei in zona" né "accelera"; sopra 166 "rallenta".
+        var engine = CoachEngine(configuration: CoachConfiguration(activity: .running, target: 120...140, safetyLimit: profile.safetyLimit))
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        engine.beginStep(steps[0], at: start)
+        var advice: [CoachAdvice] = []
+        for second in stride(from: 0, through: 900, by: 5) {
+            let bpm: Double = second < 400 ? 120 : (second < 700 ? 150 : 170)
+            if let cue = engine.process(heartRate: bpm, at: start.addingTimeInterval(TimeInterval(second))) {
+                advice.append(cue.advice)
+            }
+        }
+        XCTAssertFalse(advice.contains(.keep))
+        XCTAssertFalse(advice.contains(.speedUp))
+        XCTAssertTrue(advice.contains(.slowDown))
+        XCTAssertEqual(engine.status, .above)
+
+        var settings = AppSettings()
+        settings.customWorkouts = [workout]
+        XCTAssertEqual(try AppSettings.decoded(from: settings.encoded()), settings)
+    }
+
     func testStepSpeedReachesPlanAndSurvivesSaving() throws {
         let run = WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 120), target: .zone(3),
                               speed: StepSpeed(minimum: 6.5, maximum: 8))

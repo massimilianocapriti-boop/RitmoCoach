@@ -10,7 +10,7 @@ App iPhone + Apple Watch che legge il battito cardiaco mentre corri o cammini e 
 Nella scheda **Allenamento** dell'iPhone, **Crea un allenamento** parte da un modello (ripetute a tempo, ripetute sui 1000 m, progressivo, corsa e cammino a tempo, camminata a intervalli, libero) che poi si modifica liberamente:
 
 - un allenamento è fatto di **blocchi**, e ogni blocco si può **ripetere** (es. 6 × (3 min veloce + 2 min piano));
-- ogni **fase** ha un tipo (riscaldamento, lavoro, recupero, defaticamento), corsa o cammino, una durata **a tempo o a distanza** e un obiettivo cardiaco: una **zona** del profilo oppure **battiti** scelti a mano;
+- ogni **fase** ha un tipo (riscaldamento, lavoro, recupero, defaticamento), corsa o cammino, una durata **a tempo o a distanza** e un obiettivo cardiaco: una **zona** del profilo, **battiti** scelti a mano, oppure **Tempo**, cioè nessuna fascia (es. corsa 3 minuti e cammino 1 minuto): il coach interviene solo vicino al limite di sicurezza, dice di rallentare sopra il limite − 5 bpm e non dice mai "accelera" né "sei in zona";
 - l'obiettivo resta sempre almeno 5 bpm sotto il limite di sicurezza, come negli allenamenti pronti.
 
 Gli allenamenti arrivano al Watch con le impostazioni e si avviano dall'iPhone o dal Watch. Durante l'allenamento il Watch annuncia ogni fase a voce ("Ripetuta 2 di 6: corri 3 minuti, zona 4."), mostra quanto manca alla fine della fase e, scorrendo a destra, l'elenco delle fasi. Il coach chiede di accelerare solo nelle fasi di lavoro e, dopo ogni cambio di fase, aspetta 45 s prima di dire "accelera" o "rallenta", perché il cuore ha bisogno di tempo per adattarsi. Il tempo delle fasi si ferma in pausa.
@@ -29,11 +29,11 @@ Con l'interruttore **Sul tapis roulant** (scheda Allenamento sull'iPhone, oppure
 
 - legge **velocità e distanza** del nastro, più precise di quelle stimate dal polso; le fasi a distanza usano la distanza del nastro;
 - con **Velocità automatica** (Profilo → Tapis roulant) **regola la velocità in base al battito** al posto delle indicazioni "accelera/rallenta":
-  - cambi di 0,3 km/h (0,5 se il battito è lontano dall'obiettivo), al massimo ogni 45 s;
+  - cambi sempre di 0,5 km/h, in su o in giù, al massimo ogni 45 s;
   - mai oltre la velocità massima scelta;
   - accelera solo quando il coach lo permetterebbe: dopo il riscaldamento, nelle fasi di lavoro, mai nei 45 s dopo un cambio di fase;
   - se il battito supera il limite di sicurezza scende subito alla velocità "battito troppo alto";
-  - negli allenamenti personalizzati puoi scegliere per ogni fase la **velocità minima e massima** (es. corsa 6,5–8 km/h, camminata 4–5): la fase parte dalla massima e, se il battito supera l'obiettivo, il Watch scende fino alla minima; nelle fasi di lavoro risale fino alla massima quando il battito torna giù. Con minima e massima uguali la velocità resta fissa. Se il nastro è fermo, la velocità della fase si manda appena parte;
+  - negli allenamenti personalizzati puoi scegliere per ogni fase la **velocità minima e massima** (es. corsa 6,5–8 km/h, camminata 4–5): la fase parte dalla massima e, se il battito supera l'obiettivo, il Watch scende fino alla minima e, quando il battito torna giù, risale fino alla massima. Con l'obiettivo **Tempo** conta solo il battito vicino al limite di sicurezza. Con minima e massima uguali la velocità resta fissa. Se il nastro è fermo, la velocità della fase si manda appena parte;
   - nelle fasi senza velocità scelta torna alla velocità usata l'ultima volta in una fase uguale (la prima volta la stima dalla differenza tra gli obiettivi);
   - se cambi velocità con i tasti o il telecomando si ferma per 2 minuti;
   - **non avvia e non ferma mai il nastro**, e agisce solo in modalità manuale.

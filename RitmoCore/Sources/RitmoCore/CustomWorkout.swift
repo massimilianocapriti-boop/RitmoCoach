@@ -113,10 +113,14 @@ public enum StepLength: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Obiettivo cardiaco di una fase: una zona del profilo oppure battiti scelti a mano.
+/// Obiettivo cardiaco di una fase: una zona del profilo, battiti scelti a mano, oppure
+/// nessuna fascia ("Tempo": conta solo la durata, es. corsa 3 minuti e cammino 1 minuto).
 public enum IntensityTarget: Codable, Equatable, Hashable, Sendable {
     case zone(Int)
     case heartRate(lower: Int, upper: Int)
+    /// Nessuna fascia: il coach interviene solo vicino al limite di sicurezza
+    /// (vedi `freeCeilingMargin`).
+    case free
 
     public static let heartRateLimits = 60...220
 
@@ -130,7 +134,24 @@ public enum IntensityTarget: Codable, Equatable, Hashable, Sendable {
             let low = min(max(min(lower, upper), limits.lowerBound), limits.upperBound)
             let high = min(max(max(lower, upper), limits.lowerBound), limits.upperBound)
             return .heartRate(lower: low, upper: high)
+        case .free:
+            return .free
         }
+    }
+
+    public var isFree: Bool {
+        if case .free = self { return true }
+        return false
+    }
+
+    /// Obiettivo "Tempo": sopra (limite di sicurezza − 5) il coach dice di rallentare e il
+    /// tapis roulant scende di 0,5 km/h; sotto (limite − 18) torna alla velocità scelta.
+    /// Con la tolleranza di 3 bpm, l'intervallo interno è (limite − 15)…(limite − 8).
+    public static let freeCeilingMargin = 5.0
+
+    /// Battito oltre il quale una fase "Tempo" rallenta.
+    public static func freeCeiling(for profile: HeartRateProfile) -> Double {
+        profile.safetyLimit - freeCeilingMargin
     }
 
     /// Intervallo "ideale", prima dei limiti di sicurezza.
@@ -140,6 +161,9 @@ public enum IntensityTarget: Codable, Equatable, Hashable, Sendable {
             return profile.heartRateRange(forZone: number)
         case .heartRate(let lower, let upper):
             return Double(lower)...Double(upper)
+        case .free:
+            let ceiling = Self.freeCeiling(for: profile)
+            return (ceiling - 10)...(ceiling - 3)
         }
     }
 
@@ -149,6 +173,7 @@ public enum IntensityTarget: Codable, Equatable, Hashable, Sendable {
         switch sanitized {
         case .zone(let number): return "Z\(number) · \(bpm)"
         case .heartRate: return bpm
+        case .free: return "Senza fascia"
         }
     }
 }

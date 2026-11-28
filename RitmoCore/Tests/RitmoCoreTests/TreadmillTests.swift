@@ -201,9 +201,49 @@ final class TreadmillSpeedControllerTests: XCTestCase {
         // La camminata parte dalla sua velocità anche durante la pausa: è un cambio previsto.
         XCTAssertEqual(c.beginStep(walk, after: run, currentSpeed: 9, at: at(310)), SpeedChange(speed: 5, reason: .newStep))
         XCTAssertFalse(c.isPausedByUser(at: at(311)))
-        // Nel recupero non accelera, ma se il battito è alto scende fino a 4.
-        XCTAssertNil(c.adjust(for: coach(110, speedUp: false), currentSpeed: 4.5, at: at(400)))
-        XCTAssertEqual(c.adjust(for: coach(150), currentSpeed: 5, at: at(445)), SpeedChange(speed: 4.7, reason: .slower))
+        // Anche nel recupero torna alla velocità scelta (5), mai oltre, e se il battito è
+        // alto scende fino a 4.
+        XCTAssertEqual(c.adjust(for: coach(110, speedUp: false), currentSpeed: 4.5, at: at(400)), SpeedChange(speed: 5, reason: .faster))
+        XCTAssertEqual(c.adjust(for: coach(150), currentSpeed: 5, at: at(445)), SpeedChange(speed: 4.5, reason: .slower))
+        XCTAssertEqual(c.adjust(for: coach(150), currentSpeed: 4.5, at: at(490)), SpeedChange(speed: 4, reason: .slower))
+        XCTAssertNil(c.adjust(for: coach(150), currentSpeed: 4, at: at(535)))
+    }
+
+    /// Obiettivo "Tempo" (corsa 3 minuti a 8 km/h): conta solo il limite vicino a quello di
+    /// sicurezza. Limite 185 → rallenta sopra 180, torna alla velocità scelta sotto 167.
+    func testFreeStepOnlyNearSafetyLimit() {
+        var c = controller()
+        let profile = HeartRateProfile(age: 40, restingHeartRate: 60, safetyLimitOverride: 185)
+        let free = PlannedStep(
+            number: 2, label: "Lavoro", kind: .work, activity: .running, length: .time(seconds: 180),
+            target: profile.safeTarget(IntensityTarget.free.idealRange(for: profile)), intensity: .free,
+            speed: StepSpeed(minimum: 6, maximum: 8)
+        )
+        XCTAssertEqual(free.target, 170...177)
+        XCTAssertFalse(free.allowsSpeedUp)
+        func snapshot(_ bpm: Double, settling: Bool = false) -> CoachSnapshot {
+            CoachSnapshot(heartRate: bpm, trend: 0, target: free.target, safetyLimit: 185, mode: .steady,
+                          speedUpAllowed: false, slowDownAllowed: !settling)
+        }
+        XCTAssertEqual(c.beginStep(free, after: nil, currentSpeed: 5, at: at(0)), SpeedChange(speed: 8, reason: .newStep))
+        // 165 o 179: nessun cambio.
+        XCTAssertNil(c.adjust(for: snapshot(165), currentSpeed: 8, at: at(45)))
+        XCTAssertNil(c.adjust(for: snapshot(179), currentSpeed: 8, at: at(50)))
+        // Sopra 180: −0,5 ogni 45 s.
+        XCTAssertEqual(c.adjust(for: snapshot(182), currentSpeed: 8, at: at(60)), SpeedChange(speed: 7.5, reason: .slower))
+        XCTAssertNil(c.adjust(for: snapshot(182), currentSpeed: 7.5, at: at(90)))
+        XCTAssertEqual(c.adjust(for: snapshot(182), currentSpeed: 7.5, at: at(105)), SpeedChange(speed: 7, reason: .slower))
+        // Sceso sotto 167: torna verso 8, 0,5 alla volta.
+        XCTAssertNil(c.adjust(for: snapshot(170), currentSpeed: 7, at: at(150)))
+        XCTAssertEqual(c.adjust(for: snapshot(160), currentSpeed: 7, at: at(155)), SpeedChange(speed: 7.5, reason: .faster))
+        XCTAssertEqual(c.adjust(for: snapshot(160), currentSpeed: 7.5, at: at(200)), SpeedChange(speed: 8, reason: .faster))
+        XCTAssertNil(c.adjust(for: snapshot(160), currentSpeed: 8, at: at(245)))
+        // Al limite di sicurezza resta la regola di sempre: subito alla velocità di sicurezza.
+        XCTAssertEqual(c.adjust(for: snapshot(186), currentSpeed: 8, at: at(250)), SpeedChange(speed: 3.5, reason: .safety))
+        // Senza velocità scelta, dopo una fase "Tempo" non si stima nulla dagli obiettivi.
+        let zoneStep = step(.work, 130...145)
+        var fresh = controller()
+        XCTAssertNil(fresh.beginStep(zoneStep, after: free, currentSpeed: 8, at: at(0)))
     }
 
     func testStepSpeedWaitsForMovingBelt() {
@@ -229,15 +269,15 @@ final class TreadmillSpeedControllerTests: XCTestCase {
 
     func testSlowsDownWhenAboveTarget() {
         var c = controller()
-        // 160 è 12 bpm sopra 148: passo grande.
+        // Sempre 0,5 km/h, vicino o lontano dall'obiettivo.
         XCTAssertEqual(c.adjust(for: coach(160), currentSpeed: 8, at: at(0)), SpeedChange(speed: 7.5, reason: .slower))
         XCTAssertNil(c.adjust(for: coach(160), currentSpeed: 7.5, at: at(30)))
-        XCTAssertEqual(c.adjust(for: coach(152), currentSpeed: 7.5, at: at(45)), SpeedChange(speed: 7.2, reason: .slower))
+        XCTAssertEqual(c.adjust(for: coach(152), currentSpeed: 7.5, at: at(45)), SpeedChange(speed: 7, reason: .slower))
     }
 
     func testSpeedsUpWithinMaximum() {
         var c = controller()
-        XCTAssertEqual(c.adjust(for: coach(120), currentSpeed: 6, at: at(0)), SpeedChange(speed: 6.3, reason: .faster))
+        XCTAssertEqual(c.adjust(for: coach(120), currentSpeed: 6, at: at(0)), SpeedChange(speed: 6.5, reason: .faster))
         XCTAssertEqual(c.adjust(for: coach(110), currentSpeed: 9.8, at: at(45)), SpeedChange(speed: 10, reason: .faster))
         XCTAssertNil(c.adjust(for: coach(110), currentSpeed: 10, at: at(90)))
     }

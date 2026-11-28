@@ -65,6 +65,9 @@ public struct CoachConfiguration: Equatable, Sendable {
     /// Allenamenti personalizzati: dopo un cambio di fase aspetta prima di dire
     /// "accelera" o "rallenta", perché il cuore ha bisogno di tempo per adattarsi.
     public var stepSettle: TimeInterval = 45
+    /// Fasi "Tempo" (`IntensityTarget.free`): conta solo il limite alto. Niente "sei in
+    /// zona" né "accelera"; sotto il limite alto il battito è "in obiettivo".
+    public var ceilingOnly = false
 
     public init(activity: ActivityKind, mode: CoachMode = .steady, target: ClosedRange<Double>, safetyLimit: Double) {
         self.activity = activity
@@ -159,6 +162,7 @@ public struct CoachEngine: Sendable {
         configuration.target = step.target
         configuration.activity = step.activity
         configuration.allowsSpeedUp = step.allowsSpeedUp
+        configuration.ceilingOnly = step.intensity.isFree
         currentActivity = step.activity
         stepStart = date
         inTargetSince = nil
@@ -266,6 +270,7 @@ public struct CoachEngine: Sendable {
     private func classify(_ bpm: Double) -> HeartRateStatus {
         if bpm >= configuration.safetyLimit { return .danger }
         if bpm > configuration.target.upperBound { return .above }
+        if configuration.ceilingOnly { return .inTarget }
         if bpm < configuration.target.lowerBound { return .below }
         return .inTarget
     }
@@ -307,6 +312,8 @@ public struct CoachEngine: Sendable {
             } else {
                 desired = trend >= configuration.trendThreshold ? nil : .speedUp
             }
+        } else if configuration.ceilingOnly {
+            desired = nil // fase "Tempo": niente "sei in zona"
         } else if target.contains(bpm) {
             desired = .keep
         } else {

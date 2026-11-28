@@ -36,7 +36,8 @@ public struct PlannedStep: Equatable, Sendable {
         self.speed = speed
     }
 
-    public var allowsSpeedUp: Bool { kind.allowsSpeedUp }
+    /// Il coach chiede di accelerare solo nel lavoro, e mai nelle fasi "Tempo".
+    public var allowsSpeedUp: Bool { kind.allowsSpeedUp && !intensity.isFree }
 
     /// "Z4 · 156–166 bpm" oppure "150–160 bpm".
     public var targetText: String {
@@ -46,15 +47,18 @@ public struct PlannedStep: Equatable, Sendable {
     /// Letto a voce all'inizio della fase, es. "Ripetuta 2 di 6: corri 3 minuti, zona 4."
     public var announcement: String {
         let verb = activity == .running ? "corri" : "cammina"
+        guard let spokenTarget else { return "\(label): \(verb) \(length.spokenText)." }
         return "\(label): \(verb) \(length.spokenText), \(spokenTarget)."
     }
 
-    private var spokenTarget: String {
+    private var spokenTarget: String? {
         switch intensity.sanitized {
         case .zone(let number):
             return "zona \(number)"
         case .heartRate:
             return "tra \(Int(target.lowerBound)) e \(Int(target.upperBound)) battiti"
+        case .free:
+            return nil
         }
     }
 }

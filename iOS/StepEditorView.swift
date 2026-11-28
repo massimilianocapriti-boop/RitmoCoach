@@ -32,6 +32,7 @@ struct StepEditorView: View {
     private enum TargetMode: Hashable {
         case zone
         case heartRate
+        case free
     }
 
     var body: some View {
@@ -79,7 +80,7 @@ struct StepEditorView: View {
                 Text("Durata")
             } footer: {
                 Text(step.length.isDistance
-                     ? "La distanza la misura il Watch con il GPS: all'aperto è più precisa."
+                     ? "All'aperto la distanza la misura il GPS del Watch, sul tapis roulant il nastro."
                      : "Il tempo si ferma quando metti in pausa l'allenamento sul Watch.")
             }
 
@@ -87,6 +88,7 @@ struct StepEditorView: View {
                 Picker("Obiettivo", selection: targetMode) {
                     Text("Zona").tag(TargetMode.zone)
                     Text("Battiti").tag(TargetMode.heartRate)
+                    Text("Tempo").tag(TargetMode.free)
                 }
                 .pickerStyle(.segmented)
 
@@ -104,13 +106,19 @@ struct StepEditorView: View {
                     Stepper(value: upperHeartRate, in: 65...220) {
                         LabeledContent("A", value: "\(upper) bpm")
                     }
+                case .free:
+                    LabeledContent("Rallenta sopra", value: "\(freeCeiling) bpm")
                 }
 
-                LabeledContent("Per il tuo profilo", value: step.targetText(for: profile))
+                if !step.target.isFree {
+                    LabeledContent("Per il tuo profilo", value: step.targetText(for: profile))
+                }
             } header: {
                 Text("Obiettivo cardiaco")
             } footer: {
-                if step.isLimitedBySafety(for: profile) {
+                if step.target.isFree {
+                    Text("Nessuna fascia cardiaca: conta solo la durata della fase, per esempio corsa 3 minuti e cammino 1 minuto. Il Watch interviene solo vicino al tuo limite di sicurezza (\(Int(profile.safetyLimit)) bpm): sopra \(freeCeiling) bpm ti dice di rallentare e, sul tapis roulant, abbassa di 0,5 km/h alla volta; quando il battito scende sotto \(freeCeiling - 13) bpm torna alla velocità che hai scelto.")
+                } else if step.isLimitedBySafety(for: profile) {
                     Text("Abbassato per restare almeno 5 bpm sotto il tuo limite di sicurezza (\(Int(profile.safetyLimit)) bpm).")
                 } else {
                     Text("Le zone si calcolano dal tuo profilo: se cambi età o FC a riposo, l'obiettivo si aggiorna da solo.")
@@ -170,10 +178,10 @@ struct StepEditorView: View {
         guard let speed = step.speed else {
             return "Se non la scegli, il Watch regola la velocità da solo in base al battito."
         }
-        var text = "La fase parte dalla velocità massima. Se il battito supera l'obiettivo, il Watch abbassa la velocità di 0,3–0,5 km/h alla volta, al massimo ogni 45 secondi, mai sotto la minima"
-        text += step.kind.allowsSpeedUp
-            ? "; se il battito torna sotto l'obiettivo, la rialza fino alla massima."
-            : ". In questa fase non la rialza mai."
+        var text = "La fase parte dalla velocità massima. Se il battito supera l'obiettivo, il Watch abbassa la velocità di 0,5 km/h alla volta, al massimo ogni 45 secondi, mai sotto la minima"
+        text += step.target.isFree
+            ? " (con l'obiettivo Tempo, solo vicino al limite di sicurezza); quando il battito torna giù, la rialza fino alla massima."
+            : "; quando il battito torna sotto l'obiettivo, la rialza fino alla massima."
         if speed.isFixed {
             text += " Con minima e massima uguali la velocità resta fissa."
         }
@@ -280,14 +288,29 @@ struct StepEditorView: View {
 
     // MARK: - Obiettivo
 
+    /// Battito oltre il quale una fase "Tempo" rallenta.
+    private var freeCeiling: Int {
+        Int(IntensityTarget.freeCeiling(for: profile))
+    }
+
     private var targetMode: Binding<TargetMode> {
         Binding(
             get: {
-                if case .zone = step.target { return .zone }
-                return .heartRate
+                switch step.target {
+                case .zone: return .zone
+                case .heartRate: return .heartRate
+                case .free: return .free
+                }
             },
             set: { mode in
                 switch (mode, step.target) {
+                case (.free, _):
+                    step.target = .free
+                case (.zone, .free):
+                    step.target = .zone(2)
+                case (.heartRate, .free):
+                    let range = profile.safeTarget(profile.heartRateRange(forZone: 2))
+                    step.target = .heartRate(lower: Int(range.lowerBound), upper: Int(range.upperBound))
                 case (.heartRate, .zone):
                     // Parte dai battiti della zona scelta.
                     let range = step.resolvedTarget(for: profile)

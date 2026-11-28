@@ -132,6 +132,9 @@ private struct MetricsView: View {
         guard let coach = workoutManager.coach else { return "" }
         let target = coach.configuration.target
         switch coach.configuration.mode {
+        case .steady where coach.configuration.ceilingOnly:
+            // Fase "Tempo": nessuna fascia, solo il limite vicino a quello di sicurezza.
+            return "Senza fascia · Z\(workoutManager.currentZone)"
         case .steady:
             return "Obiettivo \(Int(target.lowerBound))–\(Int(target.upperBound)) · Z\(workoutManager.currentZone)"
         case .runWalk:
