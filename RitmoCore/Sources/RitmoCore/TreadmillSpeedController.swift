@@ -190,7 +190,8 @@ public struct TreadmillSpeedController: Sendable {
         next = min(next, currentSpeed + maxStepIncrease)
         next = max(next, currentSpeed - maxStepDecrease)
         if !step.allowsSpeedUp { next = min(next, currentSpeed) }
-        next = min(max(next, minimumSpeed), maxSpeed)
+        // Il minimo non deve far accelerare: se l'utente cammina sotto i 2 km/h, si resta lì.
+        next = min(max(next, min(minimumSpeed, currentSpeed)), maxSpeed)
         guard abs(next - currentSpeed) >= 0.1 else { return nil }
         return command(next, .newStep, at: date)
     }

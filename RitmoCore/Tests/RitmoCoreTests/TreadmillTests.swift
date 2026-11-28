@@ -246,6 +246,9 @@ final class TreadmillSpeedControllerTests: XCTestCase {
         XCTAssertNil(fresh.beginStep(work, after: nil, currentSpeed: 6, at: at(0)))
         // Recupero senza memoria: stima −3,5, e nel recupero non accelera mai.
         XCTAssertEqual(fresh.beginStep(recovery, after: work, currentSpeed: 10, at: at(10)), SpeedChange(speed: 6.5, reason: .newStep))
+        // Nastro sotto il minimo (1 km/h, come nella prova vera): il recupero non lo porta a 2.
+        var slow = controller()
+        XCTAssertNil(slow.beginStep(recovery, after: work, currentSpeed: 1, at: at(0)))
     }
 
     func testStepIncreaseIsLimited() {

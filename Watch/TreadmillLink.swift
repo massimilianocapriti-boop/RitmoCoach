@@ -51,6 +51,7 @@ final class TreadmillLink: NSObject {
     @ObservationIgnored private var lastDataDate: Date?
     @ObservationIgnored private var undecodedLogged = 0
     @ObservationIgnored private var lastReplyLogged: String?
+    @ObservationIgnored private var loggedPropsKinds = Set<String>()
     @ObservationIgnored private let startDate = Date()
 
     /// Nastro in movimento, in modalità manuale e cifratura verificata.
@@ -96,6 +97,7 @@ final class TreadmillLink: NSObject {
         dataMessages = 0
         undecodedLogged = 0
         lastReplyLogged = nil
+        loggedPropsKinds = []
         lastDataDate = nil
         log = []
         record("Avvio collegamento")
@@ -296,8 +298,13 @@ final class TreadmillLink: NSObject {
             return
         }
         let isData = text.hasPrefix("props") && KingsmithTableDetector.dataQuality(text) > 0
-        if !isData {
-            // Risposte ai comandi e "props" senza dati: una volta sola se si ripetono uguali.
+        if text.hasPrefix("props"), !isData {
+            // "props" senza dati (es. "props Max 12.0 unit 0" o "props record …", che il
+            // X21C manda ogni 36 s): ogni tipo una volta sola, per non riempire il registro.
+            let kind = text.split(separator: " ").prefix(2).joined(separator: " ")
+            if loggedPropsKinds.insert(kind).inserted { record("← \(Self.short(text))") }
+        } else if !isData {
+            // Risposte ai comandi: una volta sola se si ripetono uguali.
             if text != lastReplyLogged { record("← \(Self.short(text))") }
             lastReplyLogged = text
         } else if dataMessages < 3 {
