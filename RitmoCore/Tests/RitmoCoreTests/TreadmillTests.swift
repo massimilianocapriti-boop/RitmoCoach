@@ -175,8 +175,56 @@ final class TreadmillSpeedControllerTests: XCTestCase {
         )
     }
 
-    private func step(_ kind: StepKind, _ target: ClosedRange<Double>) -> PlannedStep {
-        PlannedStep(number: 1, label: kind.title, kind: kind, activity: .running, length: .time(seconds: 180), target: target, intensity: .zone(2))
+    private func step(_ kind: StepKind, _ target: ClosedRange<Double>, speed: StepSpeed? = nil) -> PlannedStep {
+        PlannedStep(number: 1, label: kind.title, kind: kind, activity: .running, length: .time(seconds: 180), target: target, intensity: .zone(2), speed: speed)
+    }
+
+    /// Ripetute corsa e camminata con le velocità scelte: si parte dalla massima e si resta
+    /// tra minima e massima.
+    func testStepWithChosenSpeed() {
+        var c = controller()
+        let walk = step(.recovery, 120...132, speed: StepSpeed(minimum: 4, maximum: 5))
+        let run = step(.work, 130...145, speed: StepSpeed(minimum: 6.5, maximum: 8))
+        // Inizio della corsa: parte dalla massima.
+        XCTAssertEqual(c.beginStep(run, after: walk, currentSpeed: 5, at: at(0)), SpeedChange(speed: 8, reason: .newStep))
+        // Battito alto: scende ogni 45 s, mai sotto la minima.
+        XCTAssertEqual(c.adjust(for: coach(160), currentSpeed: 8, at: at(45)), SpeedChange(speed: 7.5, reason: .slower))
+        XCTAssertEqual(c.adjust(for: coach(160), currentSpeed: 7.5, at: at(90)), SpeedChange(speed: 7, reason: .slower))
+        XCTAssertEqual(c.adjust(for: coach(160), currentSpeed: 6.7, at: at(135)), SpeedChange(speed: 6.5, reason: .slower))
+        XCTAssertNil(c.adjust(for: coach(160), currentSpeed: 6.5, at: at(180)))
+        // Battito basso: risale, mai sopra la massima.
+        XCTAssertEqual(c.adjust(for: coach(110), currentSpeed: 7.8, at: at(225)), SpeedChange(speed: 8, reason: .faster))
+        XCTAssertNil(c.adjust(for: coach(110), currentSpeed: 8, at: at(270)))
+        // Tasti durante la corsa: pausa.
+        c.observe(speed: 9, at: at(300))
+        XCTAssertTrue(c.isPausedByUser(at: at(301)))
+        // La camminata parte dalla sua velocità anche durante la pausa: è un cambio previsto.
+        XCTAssertEqual(c.beginStep(walk, after: run, currentSpeed: 9, at: at(310)), SpeedChange(speed: 5, reason: .newStep))
+        XCTAssertFalse(c.isPausedByUser(at: at(311)))
+        // Nel recupero non accelera, ma se il battito è alto scende fino a 4.
+        XCTAssertNil(c.adjust(for: coach(110, speedUp: false), currentSpeed: 4.5, at: at(400)))
+        XCTAssertEqual(c.adjust(for: coach(150), currentSpeed: 5, at: at(445)), SpeedChange(speed: 4.7, reason: .slower))
+    }
+
+    func testStepSpeedWaitsForMovingBelt() {
+        var c = controller()
+        let run = step(.work, 130...145, speed: StepSpeed(minimum: 7, maximum: 12))
+        // Nastro fermo: nessun comando, la velocità resta in sospeso (12 limitata a 10, la
+        // massima del Profilo).
+        XCTAssertNil(c.beginStep(run, after: nil, currentSpeed: 0, at: at(0)))
+        XCTAssertEqual(c.pendingStepSpeed, 10)
+        XCTAssertEqual(c.stepRange, 7...10)
+        // Battito oltre il limite con il nastro appena partito: prima la sicurezza.
+        XCTAssertNil(c.adjust(for: coach(190), currentSpeed: 1, at: at(10)))
+        XCTAssertEqual(c.pendingStepSpeed, 10)
+        // Il nastro gira e il battito è normale: va alla velocità della fase.
+        XCTAssertEqual(c.adjust(for: coach(100), currentSpeed: 1, at: at(20)), SpeedChange(speed: 10, reason: .newStep))
+        XCTAssertNil(c.pendingStepSpeed)
+        // Limite di sicurezza: scende a 3,5 anche sotto la minima della fase.
+        XCTAssertEqual(c.adjust(for: coach(190), currentSpeed: 10, at: at(30)), SpeedChange(speed: 3.5, reason: .safety))
+        // Una fase senza velocità scelta toglie i limiti.
+        XCTAssertNil(c.beginStep(step(.work, 130...145), after: run, currentSpeed: 3.5, at: at(60)))
+        XCTAssertNil(c.stepRange)
     }
 
     func testSlowsDownWhenAboveTarget() {

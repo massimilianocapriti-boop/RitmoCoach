@@ -13,6 +13,8 @@ public struct PlannedStep: Equatable, Sendable {
     public let target: ClosedRange<Double>
     /// Come l'ha scelto l'utente: zona o battiti.
     public let intensity: IntensityTarget
+    /// Velocità del tapis roulant scelta dall'utente, se c'è.
+    public let speed: StepSpeed?
 
     public init(
         number: Int,
@@ -21,7 +23,8 @@ public struct PlannedStep: Equatable, Sendable {
         activity: ActivityKind,
         length: StepLength,
         target: ClosedRange<Double>,
-        intensity: IntensityTarget
+        intensity: IntensityTarget,
+        speed: StepSpeed? = nil
     ) {
         self.number = number
         self.label = label
@@ -30,6 +33,7 @@ public struct PlannedStep: Equatable, Sendable {
         self.length = length
         self.target = target
         self.intensity = intensity
+        self.speed = speed
     }
 
     public var allowsSpeedUp: Bool { kind.allowsSpeedUp }

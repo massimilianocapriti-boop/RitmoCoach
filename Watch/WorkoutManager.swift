@@ -62,6 +62,11 @@ final class WorkoutManager: NSObject {
         onTreadmill ? treadmill.distance.total : distance
     }
 
+    /// Allenamento sul tapis roulant con la velocità automatica (anche se ora è in pausa).
+    var usesAutoSpeed: Bool {
+        onTreadmill && speedController != nil
+    }
+
     /// Il Watch sta regolando la velocità del nastro: non dice "accelera" o "rallenta".
     var isAutoSpeedActive: Bool {
         guard let speedController, treadmill.canSetSpeed else { return false }
@@ -169,7 +174,13 @@ final class WorkoutManager: NSObject {
         let plan = workout.plan(for: settings.profile, startTime: startTime, startDistance: startDistance)
         if let step = plan?.currentStep {
             engine.beginStep(step, at: date)
-            feedback.announceStep(step.announcement)
+            var text = step.announcement
+            // Di solito il nastro non è ancora collegato: la velocità della prima fase
+            // resta in sospeso e si manda appena il nastro gira.
+            if let change = treadmillStepChange(step, previous: nil, at: date) {
+                text += " \(change.announcement)."
+            }
+            feedback.announceStep(text)
         }
         self.workout = workout
         self.plan = plan
@@ -395,9 +406,14 @@ final class WorkoutManager: NSObject {
 
     /// Velocità all'inizio di una fase di un allenamento personalizzato.
     private func treadmillStepChange(_ step: PlannedStep, previous: PlannedStep?, at date: Date) -> SpeedChange? {
-        guard speedController != nil, treadmill.canSetSpeed,
-              let speed = treadmill.reading.speed,
-              let change = speedController?.beginStep(step, after: previous, currentSpeed: speed, at: date),
+        guard speedController != nil else { return nil }
+        // Il regolatore deve sapere della fase anche quando ora non si può comandare il
+        // nastro (velocità 0): così ne applica i limiti e la velocità di partenza dopo.
+        let speed = treadmill.canSetSpeed ? (treadmill.reading.speed ?? 0) : 0
+        if let range = step.speed {
+            treadmill.note("Fase \(step.number): velocità scelta \(range.text)")
+        }
+        guard let change = speedController?.beginStep(step, after: previous, currentSpeed: speed, at: date),
               treadmill.setSpeed(change.speed, note: Self.describe(change.reason))
         else { return nil }
         lastSpeedChange = change

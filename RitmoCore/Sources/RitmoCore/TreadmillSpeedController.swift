@@ -75,7 +75,9 @@ public struct SpeedChange: Equatable, Sendable {
 ///   cuore reagisce con 30–60 s di ritardo;
 /// - accelera solo quando il coach lo permette (fine riscaldamento, fasi di lavoro);
 /// - se il battito supera il limite di sicurezza scende subito a `safeSpeed`, sempre;
-/// - se l'utente cambia velocità con i tasti o il telecomando, si ferma per 2 minuti.
+/// - se l'utente cambia velocità con i tasti o il telecomando, si ferma per 2 minuti;
+/// - nelle fasi con la velocità scelta dall'utente resta tra la sua minima e la sua massima
+///   (la sicurezza può scendere sotto la minima).
 public struct TreadmillSpeedController: Sendable {
     public var preferences: TreadmillPreferences
 
@@ -97,6 +99,11 @@ public struct TreadmillSpeedController: Sendable {
     public var maxStepDecrease = 6.0
 
     public private(set) var manualPauseUntil: Date?
+    /// Limiti della fase in corso, se l'utente ha scelto la velocità (`PlannedStep.speed`).
+    public private(set) var stepRange: ClosedRange<Double>?
+    /// Velocità di partenza della fase non ancora mandata, perché il nastro era fermo o non
+    /// ancora collegato: si manda al primo battito con il nastro in movimento.
+    public private(set) var pendingStepSpeed: Double?
     private var commandedSpeed: Double?
     private var commandedAt: Date?
     private var lastAdjustment: Date?
@@ -142,31 +149,52 @@ public struct TreadmillSpeedController: Sendable {
             return command(safe, .safety, at: date)
         }
 
+        // Velocità di partenza della fase, rimasta in sospeso perché il nastro era fermo.
+        if let pending = pendingStepSpeed {
+            pendingStepSpeed = nil
+            if abs(pending - currentSpeed) >= 0.1 {
+                return command(pending, .newStep, at: date)
+            }
+        }
+
         guard coach.mode == .steady, !isPausedByUser(at: date) else { return nil }
         if let lastAdjustment, date.timeIntervalSince(lastAdjustment) < adjustInterval { return nil }
 
+        // Con la velocità scelta per la fase si resta tra la sua minima e la sua massima.
+        let lowest = stepRange?.lowerBound ?? minimumSpeed
+        let highest = stepRange?.upperBound ?? maxSpeed
         let upper = coach.target.upperBound + coach.hysteresis
         let lower = coach.target.lowerBound - coach.hysteresis
         if bpm > upper {
             guard coach.slowDownAllowed, coach.trend > -coach.trendThreshold else { return nil }
             let step = bpm - upper > largeErrorThreshold ? largeStep : smallStep
-            let next = max(currentSpeed - step, minimumSpeed)
+            let next = max(currentSpeed - step, lowest)
             guard next < currentSpeed - 0.05 else { return nil }
             return command(next, .slower, at: date)
         }
         if bpm < lower {
             guard coach.speedUpAllowed, coach.trend < coach.trendThreshold else { return nil }
             let step = lower - bpm > largeErrorThreshold ? largeStep : smallStep
-            let next = min(currentSpeed + step, maxSpeed)
+            let next = min(currentSpeed + step, highest)
             guard next > currentSpeed + 0.05 else { return nil }
             return command(next, .faster, at: date)
         }
         return nil
     }
 
-    /// Inizio di una fase: torna alla velocità usata l'ultima volta in una fase uguale,
-    /// altrimenti la stima dalla differenza tra gli obiettivi. Accelera solo nelle fasi
-    /// di lavoro.
+    /// Limiti di una fase con la velocità scelta, dentro la velocità massima del Profilo.
+    func range(for speed: StepSpeed) -> ClosedRange<Double> {
+        let chosen = speed.sanitized
+        let upper = min(chosen.maximum, maxSpeed)
+        return min(chosen.minimum, upper)...upper
+    }
+
+    /// Inizio di una fase.
+    /// - Con la velocità scelta dall'utente: parte dalla sua massima, anche dopo una pausa
+    ///   per i tasti, perché è un cambio previsto. Se il nastro è fermo (`currentSpeed` 0)
+    ///   la manda appena si muove (vedi `adjust`).
+    /// - Altrimenti torna alla velocità usata l'ultima volta in una fase uguale, oppure la
+    ///   stima dalla differenza tra gli obiettivi. Accelera solo nelle fasi di lavoro.
     public mutating func beginStep(
         _ step: PlannedStep,
         after previous: PlannedStep?,
@@ -175,6 +203,17 @@ public struct TreadmillSpeedController: Sendable {
     ) -> SpeedChange? {
         if let previous, currentSpeed > 0 {
             memory[Self.key(for: previous)] = currentSpeed
+        }
+        pendingStepSpeed = nil
+        stepRange = step.speed.map { range(for: $0) }
+        if let range = stepRange {
+            manualPauseUntil = nil
+            guard currentSpeed > 0 else {
+                pendingStepSpeed = range.upperBound
+                return nil
+            }
+            guard abs(range.upperBound - currentSpeed) >= 0.1 else { return nil }
+            return command(range.upperBound, .newStep, at: date)
         }
         guard currentSpeed > 0, !isPausedByUser(at: date) else { return nil }
 

@@ -159,6 +159,58 @@ extension ActivityKind {
     }
 }
 
+/// Velocità del tapis roulant scelta per una fase (con la velocità automatica attiva).
+///
+/// La fase parte dalla massima. Se il battito supera l'obiettivo il Watch scende, mai sotto
+/// la minima; nelle fasi di lavoro, se il battito torna sotto, risale fino alla massima.
+/// Con minima e massima uguali la velocità resta fissa (salvo il limite di sicurezza).
+public struct StepSpeed: Codable, Equatable, Hashable, Sendable {
+    /// km/h.
+    public var minimum: Double
+    /// km/h: anche la velocità di partenza della fase.
+    public var maximum: Double
+
+    public init(minimum: Double, maximum: Double) {
+        self.minimum = minimum
+        self.maximum = maximum
+    }
+
+    /// Velocità che si possono scegliere per una fase, in km/h.
+    public static let limits: ClosedRange<Double> = 1...12
+
+    /// Arrotondata a 0,1 km/h, dentro i limiti, con la minima non sopra la massima.
+    public var sanitized: StepSpeed {
+        let upper = Self.rounded(min(max(maximum, Self.limits.lowerBound), Self.limits.upperBound))
+        let lower = Self.rounded(min(max(minimum, Self.limits.lowerBound), upper))
+        return StepSpeed(minimum: lower, maximum: upper)
+    }
+
+    public var isFixed: Bool {
+        let speed = sanitized
+        return speed.minimum == speed.maximum
+    }
+
+    /// "6,5–8 km/h", oppure "8 km/h" se è fissa.
+    public var text: String {
+        let speed = sanitized
+        return isFixed
+            ? RitmoFormat.speed(speed.maximum)
+            : "\(RitmoFormat.speedNumber(speed.minimum))–\(RitmoFormat.speed(speed.maximum))"
+    }
+
+    /// Proposta quando l'utente la attiva: 6,5–8 per la corsa, 4–5 per il cammino,
+    /// senza superare la velocità massima del Profilo.
+    public static func suggested(for activity: ActivityKind, maxSpeed: Double) -> StepSpeed {
+        let maximum = min(activity == .running ? 8 : 5, maxSpeed)
+        let minimum = maximum - (activity == .running ? 1.5 : 1)
+        return StepSpeed(minimum: minimum, maximum: maximum).sanitized
+    }
+
+    static func rounded(_ value: Double) -> Double {
+        (value * 10).rounded() / 10
+    }
+}
+
 /// Una fase: cosa fai (corri o cammini), per quanto e a che battito.
 public struct WorkoutStep: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: UUID
@@ -166,19 +218,24 @@ public struct WorkoutStep: Codable, Equatable, Hashable, Identifiable, Sendable 
     public var activity: ActivityKind
     public var length: StepLength
     public var target: IntensityTarget
+    /// Velocità del tapis roulant; `nil` = la sceglie il Watch. Manca negli allenamenti
+    /// salvati dalle versioni precedenti: la decodifica la lascia `nil`.
+    public var speed: StepSpeed?
 
     public init(
         id: UUID = UUID(),
         kind: StepKind,
         activity: ActivityKind,
         length: StepLength,
-        target: IntensityTarget
+        target: IntensityTarget,
+        speed: StepSpeed? = nil
     ) {
         self.id = id
         self.kind = kind
         self.activity = activity
         self.length = length
         self.target = target
+        self.speed = speed
     }
 
     /// Fase nuova nell'editor: copia l'ultima, oppure 5 minuti di corsa in zona 2.
@@ -186,7 +243,13 @@ public struct WorkoutStep: Codable, Equatable, Hashable, Identifiable, Sendable 
         guard let previous else {
             return WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 300), target: .zone(2))
         }
-        return WorkoutStep(kind: previous.kind, activity: previous.activity, length: previous.length, target: previous.target)
+        return WorkoutStep(
+            kind: previous.kind,
+            activity: previous.activity,
+            length: previous.length,
+            target: previous.target,
+            speed: previous.speed
+        )
     }
 
     /// Obiettivo in battiti per il profilo, con le stesse regole di sicurezza degli
@@ -306,7 +369,8 @@ public struct CustomWorkout: Codable, Equatable, Hashable, Identifiable, Sendabl
                         activity: step.activity,
                         length: step.length.sanitized,
                         target: step.resolvedTarget(for: profile),
-                        intensity: step.target.sanitized
+                        intensity: step.target.sanitized,
+                        speed: step.speed?.sanitized
                     ))
                 }
             }

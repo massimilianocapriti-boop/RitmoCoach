@@ -238,4 +238,37 @@ final class CustomWorkoutTests: XCTestCase {
         XCTAssertFalse(decoded.preferences.voiceEnabled)
         XCTAssertTrue(decoded.customWorkouts.isEmpty)
     }
+
+    // MARK: - Velocità del tapis roulant per fase
+
+    func testStepSpeedValues() {
+        XCTAssertEqual(StepSpeed(minimum: 9, maximum: 8.04).sanitized, StepSpeed(minimum: 8, maximum: 8))
+        XCTAssertEqual(StepSpeed(minimum: 0.2, maximum: 15).sanitized, StepSpeed(minimum: 1, maximum: 12))
+        XCTAssertEqual(StepSpeed(minimum: 6.5, maximum: 8).text, "6,5–8 km/h")
+        XCTAssertEqual(StepSpeed(minimum: 5, maximum: 5).text, "5 km/h")
+        XCTAssertTrue(StepSpeed(minimum: 5, maximum: 5).isFixed)
+        XCTAssertEqual(StepSpeed.suggested(for: .running, maxSpeed: 10), StepSpeed(minimum: 6.5, maximum: 8))
+        XCTAssertEqual(StepSpeed.suggested(for: .running, maxSpeed: 7), StepSpeed(minimum: 5.5, maximum: 7))
+        XCTAssertEqual(StepSpeed.suggested(for: .walking, maxSpeed: 10), StepSpeed(minimum: 4, maximum: 5))
+    }
+
+    func testStepSpeedReachesPlanAndSurvivesSaving() throws {
+        let run = WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 120), target: .zone(3),
+                              speed: StepSpeed(minimum: 6.5, maximum: 8))
+        let walk = WorkoutStep(kind: .recovery, activity: .walking, length: .time(seconds: 60), target: .zone(1),
+                               speed: StepSpeed(minimum: 4, maximum: 5))
+        let workout = CustomWorkout(name: "Corsa e camminata", blocks: [WorkoutBlock(repeats: 2, steps: [run, walk])])
+        let steps = workout.plannedSteps(for: profile)
+        XCTAssertEqual(steps.map(\.speed), [run.speed, walk.speed, run.speed, walk.speed])
+        // La fase nuova copia anche la velocità.
+        XCTAssertEqual(WorkoutStep.newStep(after: run).speed, run.speed)
+
+        var settings = AppSettings()
+        settings.customWorkouts = [workout]
+        XCTAssertEqual(try AppSettings.decoded(from: settings.encoded()), settings)
+        // Le fasi salvate dalle versioni precedenti non hanno "speed".
+        let oldStep = try JSONEncoder().encode(WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 60), target: .zone(2)))
+        XCTAssertFalse(String(decoding: oldStep, as: UTF8.self).contains("speed"))
+        XCTAssertNil(try JSONDecoder().decode(WorkoutStep.self, from: oldStep).speed)
+    }
 }

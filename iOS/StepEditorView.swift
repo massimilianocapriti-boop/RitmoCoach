@@ -1,17 +1,26 @@
 import SwiftUI
 import RitmoCore
 
-/// Modifica di una fase: tipo, corsa o cammino, durata (tempo o distanza) e obiettivo.
+/// Modifica di una fase: tipo, corsa o cammino, durata (tempo o distanza), obiettivo e,
+/// con la velocità automatica attiva, la velocità del tapis roulant.
 struct StepEditorView: View {
     @Binding var step: WorkoutStep
     let profile: HeartRateProfile
+    let treadmill: TreadmillPreferences
     let onDelete: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("ritmocoach.onTreadmill") private var onTreadmill = false
 
-    init(step: Binding<WorkoutStep>, profile: HeartRateProfile, onDelete: @escaping () -> Void) {
+    init(
+        step: Binding<WorkoutStep>,
+        profile: HeartRateProfile,
+        treadmill: TreadmillPreferences,
+        onDelete: @escaping () -> Void
+    ) {
         _step = step
         self.profile = profile
+        self.treadmill = treadmill
         self.onDelete = onDelete
     }
 
@@ -108,6 +117,8 @@ struct StepEditorView: View {
                 }
             }
 
+            treadmillSection
+
             Section {
                 Button("Elimina fase", role: .destructive) {
                     onDelete()
@@ -117,6 +128,94 @@ struct StepEditorView: View {
         }
         .navigationTitle(step.kind.title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    // MARK: - Tapis roulant
+
+    @ViewBuilder
+    private var treadmillSection: some View {
+        if treadmill.autoSpeed {
+            Section {
+                Toggle("Scegli la velocità", isOn: hasSpeed)
+                if let speed = step.speed {
+                    Stepper(value: maximumSpeed, in: StepSpeed.limits.lowerBound...speedCeiling, step: 0.1) {
+                        LabeledContent("Massima (partenza)", value: RitmoFormat.speed(speed.maximum))
+                    }
+                    Stepper(value: minimumSpeed, in: StepSpeed.limits.lowerBound...speedCeiling, step: 0.1) {
+                        LabeledContent("Minima", value: RitmoFormat.speed(speed.minimum))
+                    }
+                }
+            } header: {
+                Text("Tapis roulant")
+            } footer: {
+                Text(speedFooter)
+            }
+        } else if onTreadmill {
+            Section {
+                Text("Per scegliere la velocità del tapis roulant in ogni fase, attiva Velocità automatica in Profilo → Tapis roulant.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Tapis roulant")
+            }
+        }
+    }
+
+    /// Le velocità della fase non vanno oltre la velocità massima del Profilo.
+    private var speedCeiling: Double {
+        min(max(treadmill.maxSpeed, StepSpeed.limits.lowerBound + 0.5), StepSpeed.limits.upperBound)
+    }
+
+    private var speedFooter: String {
+        guard let speed = step.speed else {
+            return "Se non la scegli, il Watch regola la velocità da solo in base al battito."
+        }
+        var text = "La fase parte dalla velocità massima. Se il battito supera l'obiettivo, il Watch abbassa la velocità di 0,3–0,5 km/h alla volta, al massimo ogni 45 secondi, mai sotto la minima"
+        text += step.kind.allowsSpeedUp
+            ? "; se il battito torna sotto l'obiettivo, la rialza fino alla massima."
+            : ". In questa fase non la rialza mai."
+        if speed.isFixed {
+            text += " Con minima e massima uguali la velocità resta fissa."
+        }
+        text += " Se il battito supera il limite di sicurezza scende comunque a \(RitmoFormat.speed(treadmill.safeSpeed))."
+        if speed.maximum > treadmill.maxSpeed {
+            text += " Non supera mai la velocità massima del Profilo (\(RitmoFormat.speed(treadmill.maxSpeed)))."
+        }
+        return text
+    }
+
+    private var hasSpeed: Binding<Bool> {
+        Binding(
+            get: { step.speed != nil },
+            set: { isOn in
+                step.speed = isOn ? StepSpeed.suggested(for: step.activity, maxSpeed: treadmill.maxSpeed) : nil
+            }
+        )
+    }
+
+    /// Alzando la minima sopra la massima si alza anche la massima, e viceversa.
+    private var maximumSpeed: Binding<Double> {
+        Binding(
+            get: { step.speed?.maximum ?? StepSpeed.limits.lowerBound },
+            set: { value in
+                guard var speed = step.speed else { return }
+                speed.maximum = value
+                speed.minimum = min(speed.minimum, value)
+                step.speed = speed.sanitized
+            }
+        )
+    }
+
+    private var minimumSpeed: Binding<Double> {
+        Binding(
+            get: { step.speed?.minimum ?? StepSpeed.limits.lowerBound },
+            set: { value in
+                guard var speed = step.speed else { return }
+                speed.minimum = value
+                speed.maximum = max(speed.maximum, value)
+                step.speed = speed.sanitized
+            }
+        )
     }
 
     // MARK: - Durata

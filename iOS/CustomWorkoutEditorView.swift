@@ -75,11 +75,15 @@ struct CustomWorkoutEditorView: View {
                     }
                     ForEach(block.steps) { step in
                         NavigationLink {
-                            StepEditorView(step: stepBinding(block: block.id, step: step.id), profile: profile) {
+                            StepEditorView(
+                                step: stepBinding(block: block.id, step: step.id),
+                                profile: profile,
+                                treadmill: settingsStore.settings.treadmill
+                            ) {
                                 deleteStep(step.id, from: block.id)
                             }
                         } label: {
-                            StepRow(step: step, profile: profile)
+                            StepRow(step: step, profile: profile, showsSpeed: settingsStore.settings.treadmill.autoSpeed)
                         }
                     }
                     .onDelete { offsets in
@@ -209,6 +213,8 @@ struct CustomWorkoutEditorView: View {
 struct StepRow: View {
     let step: WorkoutStep
     let profile: HeartRateProfile
+    /// Mostra la velocità del tapis roulant scelta per la fase.
+    var showsSpeed = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -222,6 +228,11 @@ struct StepRow: View {
                 Text("\(step.activity.title) · \(step.targetText(for: profile))")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
+                if showsSpeed, let speed = step.speed {
+                    Label("Tapis roulant \(speed.text)", systemImage: "speedometer")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.vertical, 2)

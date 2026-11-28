@@ -33,7 +33,8 @@ Con l'interruttore **Sul tapis roulant** (scheda Allenamento sull'iPhone, oppure
   - mai oltre la velocità massima scelta;
   - accelera solo quando il coach lo permetterebbe: dopo il riscaldamento, nelle fasi di lavoro, mai nei 45 s dopo un cambio di fase;
   - se il battito supera il limite di sicurezza scende subito alla velocità "battito troppo alto";
-  - negli allenamenti personalizzati, a ogni fase torna alla velocità usata l'ultima volta in una fase uguale (la prima volta la stima dalla differenza tra gli obiettivi);
+  - negli allenamenti personalizzati puoi scegliere per ogni fase la **velocità minima e massima** (es. corsa 6,5–8 km/h, camminata 4–5): la fase parte dalla massima e, se il battito supera l'obiettivo, il Watch scende fino alla minima; nelle fasi di lavoro risale fino alla massima quando il battito torna giù. Con minima e massima uguali la velocità resta fissa. Se il nastro è fermo, la velocità della fase si manda appena parte;
+  - nelle fasi senza velocità scelta torna alla velocità usata l'ultima volta in una fase uguale (la prima volta la stima dalla differenza tra gli obiettivi);
   - se cambi velocità con i tasti o il telecomando si ferma per 2 minuti;
   - **non avvia e non ferma mai il nastro**, e agisce solo in modalità manuale.
 

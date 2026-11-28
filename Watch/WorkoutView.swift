@@ -180,6 +180,11 @@ private struct PlanView: View {
                                 Text("\(step.activity.title) \(step.length.shortText) · \(step.targetText)")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
+                                if workoutManager.usesAutoSpeed, let speed = step.speed {
+                                    Text(speed.text)
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                }
                             }
                         }
                         .opacity(step.number <= plan.completedSteps ? 0.5 : 1)
