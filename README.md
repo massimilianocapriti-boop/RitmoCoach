@@ -39,6 +39,8 @@ Con l'interruttore **Sul tapis roulant** (scheda Allenamento sull'iPhone, oppure
 
 Il tapis roulant accetta una sola app alla volta: **chiudi KS Fit** prima di iniziare. Il protocollo (messaggi di testo in base64 con una tabella di sostituzione, diversa a seconda del firmware) è descritto dal progetto open source [QZ](https://github.com/cagnulein/qdomyos-zwift); RitmoCoach lo implementa da zero e riconosce da solo la tabella giusta.
 
+Con un KS-NACH-X21C vero sono provati il collegamento e la lettura di velocità, stato e distanza (tabella 5). Il comando della velocità è ancora da provare. Se qualcosa non va: **Profilo → Tapis roulant → Diagnostica** sull'iPhone mostra cosa si sono detti Watch e tapis roulant nell'ultimo allenamento, e si può condividere come testo.
+
 ## Struttura
 
 ```

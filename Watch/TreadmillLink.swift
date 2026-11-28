@@ -50,6 +50,7 @@ final class TreadmillLink: NSObject {
     @ObservationIgnored private var lastPacket: [UInt8]?
     @ObservationIgnored private var lastDataDate: Date?
     @ObservationIgnored private var undecodedLogged = 0
+    @ObservationIgnored private var lastReplyLogged: String?
     @ObservationIgnored private let startDate = Date()
 
     /// Nastro in movimento, in modalità manuale e cifratura verificata.
@@ -94,6 +95,7 @@ final class TreadmillLink: NSObject {
         packetsReceived = 0
         dataMessages = 0
         undecodedLogged = 0
+        lastReplyLogged = nil
         lastDataDate = nil
         log = []
         record("Avvio collegamento")
@@ -121,20 +123,37 @@ final class TreadmillLink: NSObject {
 
     /// Chiede una nuova velocità. Restituisce `false` se in questo momento non si può.
     @discardableResult
-    func setSpeed(_ kmh: Double) -> Bool {
+    func setSpeed(_ kmh: Double, note: String? = nil) -> Bool {
         guard canSetSpeed, let table = detector.verified else { return false }
         let command = KingsmithCommand.setSpeed(kmh)
-        record("→ \(command) (tab. \(table + 1))")
+        record("→ \(command) (tab. \(table + 1))" + (note.map { " · \($0)" } ?? ""))
+        lastReplyLogged = nil  // la risposta al comando si vede sempre
         Task { await self.write(command, table: table) }
         return true
     }
 
     // MARK: - Diagnostica
 
+    /// Riga aggiunta da fuori, per esempio dalla velocità automatica.
+    func note(_ line: String) {
+        record(line)
+    }
+
     private func record(_ line: String) {
         let seconds = Int(Date().timeIntervalSince(startDate)) % 10_000
         log.append("\(seconds)s \(line)")
-        if log.count > 60 { log.removeFirst(log.count - 60) }
+        // Tiene sempre le prime righe (il collegamento) e le più recenti.
+        if log.count > Self.logLimit { log.remove(at: Self.logKeptHead) }
+    }
+
+    private static let logLimit = 150
+    private static let logKeptHead = 40
+
+    private static func describe(_ reading: TreadmillReading) -> String {
+        let speed = reading.speed.map { RitmoFormat.speed($0) } ?? "?"
+        let state = reading.runState.map { "\($0)" } ?? "?"
+        let mode = reading.controlMode.map { "\($0)" } ?? "?"
+        return "velocità \(speed), stato \(state), modalità \(mode)"
     }
 
     private static func short(_ text: String, _ length: Int = 70) -> String {
@@ -276,13 +295,23 @@ final class TreadmillLink: NSObject {
             }
             return
         }
-        if !text.hasPrefix("props") || dataMessages < 3 {
+        let isData = text.hasPrefix("props") && KingsmithTableDetector.dataQuality(text) > 0
+        if !isData {
+            // Risposte ai comandi e "props" senza dati: una volta sola se si ripetono uguali.
+            if text != lastReplyLogged { record("← \(Self.short(text))") }
+            lastReplyLogged = text
+        } else if dataMessages < 3 {
             record("← \(Self.short(text))")
         }
         guard text.hasPrefix("props") else { return }
         dataMessages += 1
         lastDataDate = Date()
+        let previous = reading
         reading.apply(props: text)
+        if dataMessages > 3, reading.speed != previous.speed || reading.runState != previous.runState
+            || reading.controlMode != previous.controlMode {
+            record("← " + Self.describe(reading))
+        }
         if let counter = reading.distance {
             distance.add(counter: counter)
         }

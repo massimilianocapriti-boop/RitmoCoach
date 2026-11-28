@@ -57,6 +57,26 @@ final class KingsmithProtocolTests: XCTestCase {
         }
     }
 
+    /// Pacchetti veri del KS-NACH-X21C (diagnostica della build 13): le risposte hanno "\r"
+    /// dentro il testo cifrato. Già la risposta a "shake" lascia solo la tabella 5.
+    func testRealX21CReplies() {
+        XCTAssertEqual(KingsmithCipher.decrypt(Array("6mKXbWF1IG/XDmKXw9==".utf8), table: 4), "format error")
+        XCTAssertEqual(KingsmithCipher.decrypt(Array("DAEEOAUghwiN".utf8), table: 4), "shake 00")
+        XCTAssertEqual(KingsmithCipher.decrypt(Array("6A/1cARuIwhN".utf8), table: 4), "get_dn 3")
+        XCTAssertEqual(KingsmithCipher.decrypt(Array("bm/1IH/uDHJvdg1=".utf8), table: 4), "net unprov")
+        XCTAssertEqual(KingsmithCipher.decrypt(Array("dm/XDAlvbZiMhwi1w9==".utf8), table: 4), "version 0004")
+
+        var detector = KingsmithTableDetector()
+        XCTAssertEqual(detector.decode(Array("6mKXbWF1IG/XDmKXw9==".utf8)), "format error")
+        XCTAssertEqual(detector.candidates, [0, 1, 2, 4])
+        XCTAssertEqual(detector.decode(Array("DAEEOAUghwiN".utf8)), "shake 00")
+        XCTAssertEqual(detector.candidates, [4])
+        // Una sola tabella rimasta non basta: serve un messaggio di dati.
+        XCTAssertNil(detector.verified)
+        _ = detector.decode(KingsmithCipher.encrypt("props netled 0 ControlMode 1 runState 1 CurrentSpeed 4.5", table: 4))
+        XCTAssertEqual(detector.verified, 4)
+    }
+
     func testUnreadablePacketKeepsCandidates() {
         var detector = KingsmithTableDetector()
         XCTAssertNil(detector.decode(Array("%%%%".utf8)))

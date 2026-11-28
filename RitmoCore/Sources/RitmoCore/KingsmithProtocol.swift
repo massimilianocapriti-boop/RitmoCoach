@@ -47,8 +47,13 @@ public enum KingsmithCipher {
         }
         // Tollera i messaggi senza "=" finali.
         while base64.count % 4 != 0 { base64.append(UInt8(ascii: "=")) }
-        guard let data = Data(base64Encoded: Data(base64)) else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard let data = Data(base64Encoded: Data(base64)),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        // Le risposte ai comandi (X21C) hanno "\r" anche dentro il testo cifrato,
+        // per esempio "shake 00\r": si toglie, altrimenti il testo sembra illeggibile.
+        var scalars = text.unicodeScalars
+        while let last = scalars.last, last == "\r" || last == "\n" { scalars.removeLast() }
+        return String(scalars)
     }
 
     /// Messaggio pronto da scrivere: cifrato, con "\r" in fondo, a pezzi da 16 byte.
@@ -161,7 +166,7 @@ public struct KingsmithTableDetector: Sendable {
     ]
 
     /// Quante chiavi conosciute con valore numerico contiene un messaggio "props".
-    static func dataQuality(_ text: String) -> Int {
+    public static func dataQuality(_ text: String) -> Int {
         let tokens = text.split(separator: " ").map(String.init)
         guard tokens.first == "props" else { return 0 }
         var count = 0

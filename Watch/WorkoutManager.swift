@@ -331,6 +331,10 @@ final class WorkoutManager: NSObject {
             self?.treadmillUpdated(reading)
         }
         treadmill.connect()
+        let preferences = settings.treadmill
+        treadmill.note(preferences.autoSpeed
+            ? "Velocità automatica attiva: massima \(RitmoFormat.speed(preferences.maxSpeed)), sicurezza \(RitmoFormat.speed(preferences.safeSpeed))"
+            : "Velocità automatica spenta: solo lettura")
     }
 
     /// Diagnostica del collegamento: stato, cifratura e ultimi eventi.
@@ -358,8 +362,22 @@ final class WorkoutManager: NSObject {
     }
 
     private func treadmillUpdated(_ reading: TreadmillReading) {
-        if let speed = reading.speed {
-            speedController?.observe(speed: speed, at: Date())
+        guard let speed = reading.speed, speedController != nil else { return }
+        let now = Date()
+        let wasPaused = speedController?.isPausedByUser(at: now) ?? false
+        speedController?.observe(speed: speed, at: now)
+        if !wasPaused, speedController?.isPausedByUser(at: now) == true {
+            // O l'utente ha usato i tasti, o il nastro non ha eseguito il comando.
+            treadmill.note("Auto in pausa 2 minuti: la velocità letta (\(RitmoFormat.speed(speed))) non è quella chiesta")
+        }
+    }
+
+    private static func describe(_ reason: SpeedChangeReason) -> String {
+        switch reason {
+        case .faster: return "battito basso"
+        case .slower: return "battito alto"
+        case .safety: return "sicurezza"
+        case .newStep: return "nuova fase"
         }
     }
 
@@ -369,7 +387,8 @@ final class WorkoutManager: NSObject {
               let speed = treadmill.reading.speed,
               let snapshot = engine.snapshot(at: date),
               let change = speedController?.adjust(for: snapshot, currentSpeed: speed, at: date),
-              treadmill.setSpeed(change.speed) else { return nil }
+              treadmill.setSpeed(change.speed, note: "\(Self.describe(change.reason)), battito \(Int(snapshot.heartRate.rounded()))")
+        else { return nil }
         lastSpeedChange = change
         return change
     }
@@ -379,7 +398,8 @@ final class WorkoutManager: NSObject {
         guard speedController != nil, treadmill.canSetSpeed,
               let speed = treadmill.reading.speed,
               let change = speedController?.beginStep(step, after: previous, currentSpeed: speed, at: date),
-              treadmill.setSpeed(change.speed) else { return nil }
+              treadmill.setSpeed(change.speed, note: Self.describe(change.reason))
+        else { return nil }
         lastSpeedChange = change
         return change
     }
