@@ -14,5 +14,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Errori di compilazione e test falliti vengono ripetuti come annotazioni (::error::).
       - name: Test di RitmoCore
-        run: swift test --package-path RitmoCore
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/test.log"
+          if ! swift test --package-path RitmoCore > "$log" 2>&1; then
+            { grep -E 'error:|failed' "$log" | sed "s|$GITHUB_WORKSPACE/||" | awk '!seen[$0]++' | head -n 20 \
+                | while IFS= read -r line; do echo "::error::${line//%/%25}"; done; } || true
+            echo "--- ultime righe ---"
+            tail -n 80 "$log"
+            exit 1
+          fi
+          tail -n 30 "$log"

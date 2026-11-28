@@ -29,16 +29,27 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
+      # Gli errori vengono ripetuti come annotazioni (::error::), così si leggono
+      # nel riepilogo dell'esecuzione senza aprire i log.
       - name: Compila
         run: |
-          xcodebuild build \
-            -quiet \
-            -project RitmoCoach.xcodeproj \
-            -scheme RitmoCoach \
-            -configuration Debug \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO
+          set -o pipefail
+          log="$RUNNER_TEMP/build.log"
+          if ! xcodebuild build \
+              -quiet \
+              -project RitmoCoach.xcodeproj \
+              -scheme RitmoCoach \
+              -configuration Debug \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO > "$log" 2>&1; then
+            { grep -E 'error:|error -|ERROR' "$log" | sed "s|$GITHUB_WORKSPACE/||" | awk '!seen[$0]++' | head -n 20 \
+                | while IFS= read -r line; do echo "::error::${line//%/%25}"; done; } || true
+            echo "--- ultime righe ---"
+            tail -n 80 "$log"
+            exit 1
+          fi
+          cat "$log"
 
       - name: Controlla che l'app Watch sia dentro l'app iPhone
         run: |
