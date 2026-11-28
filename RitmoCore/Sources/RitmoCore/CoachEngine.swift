@@ -74,6 +74,46 @@ public struct CoachConfiguration: Equatable, Sendable {
     }
 }
 
+/// Stato del coach in un istante: serve a regolare il tapis roulant con le stesse
+/// regole delle indicazioni a voce.
+public struct CoachSnapshot: Equatable, Sendable {
+    /// Battito medio (media esponenziale).
+    public let heartRate: Double
+    /// bpm al minuto.
+    public let trend: Double
+    public let target: ClosedRange<Double>
+    public let safetyLimit: Double
+    public let hysteresis: Double
+    public let trendThreshold: Double
+    public let mode: CoachMode
+    /// Finito il riscaldamento, in una fase che lo permette e passata l'attesa del cambio fase.
+    public let speedUpAllowed: Bool
+    /// Passata l'attesa del cambio fase.
+    public let slowDownAllowed: Bool
+
+    public init(
+        heartRate: Double,
+        trend: Double = 0,
+        target: ClosedRange<Double>,
+        safetyLimit: Double,
+        hysteresis: Double = 3,
+        trendThreshold: Double = 4,
+        mode: CoachMode = .steady,
+        speedUpAllowed: Bool = true,
+        slowDownAllowed: Bool = true
+    ) {
+        self.heartRate = heartRate
+        self.trend = trend
+        self.target = target
+        self.safetyLimit = safetyLimit
+        self.hysteresis = hysteresis
+        self.trendThreshold = trendThreshold
+        self.mode = mode
+        self.speedUpAllowed = speedUpAllowed
+        self.slowDownAllowed = slowDownAllowed
+    }
+}
+
 /// Decide se aumentare, diminuire o mantenere il ritmo in base alla frequenza cardiaca.
 ///
 /// Riceve i campioni di battito man mano che arrivano dal Watch e restituisce
@@ -130,6 +170,24 @@ public struct CoachEngine: Sendable {
     /// ma il coach non chiede più di accelerare.
     public mutating func finishPlan() {
         configuration.allowsSpeedUp = false
+    }
+
+    /// Stato attuale per il tapis roulant; `nil` finché non arriva il primo battito.
+    public func snapshot(at date: Date) -> CoachSnapshot? {
+        guard let bpm = smoothedHeartRate else { return nil }
+        let settling = stepStart.map { date.timeIntervalSince($0) < configuration.stepSettle } ?? false
+        let elapsed = startDate.map { date.timeIntervalSince($0) } ?? 0
+        return CoachSnapshot(
+            heartRate: bpm,
+            trend: trend,
+            target: configuration.target,
+            safetyLimit: configuration.safetyLimit,
+            hysteresis: configuration.hysteresis,
+            trendThreshold: configuration.trendThreshold,
+            mode: configuration.mode,
+            speedUpAllowed: elapsed >= configuration.warmUp && configuration.allowsSpeedUp && !settling,
+            slowDownAllowed: !settling
+        )
     }
 
     /// Frazione del tempo passato dentro l'obiettivo (0–1).

@@ -22,6 +22,17 @@ public enum RitmoFormat {
         return "\(secondsPerKm / 60)'\(twoDigits(secondsPerKm % 60))\""
     }
 
+    /// Velocità con la virgola e senza ",0": 8 → "8", 8.5 → "8,5".
+    public static func speedNumber(_ kmh: Double) -> String {
+        let tenths = Int((kmh * 10).rounded())
+        return tenths % 10 == 0 ? "\(tenths / 10)" : "\(tenths / 10),\(tenths % 10)"
+    }
+
+    /// Velocità del tapis roulant, es. "8,5 km/h".
+    public static func speed(_ kmh: Double) -> String {
+        "\(speedNumber(kmh)) km/h"
+    }
+
     /// Distanza in km con due decimali, es. "2,34 km".
     public static func distance(meters: Double, locale: Locale = .current) -> String {
         let formatter = NumberFormatter()

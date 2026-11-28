@@ -1,0 +1,213 @@
+import Foundation
+
+/// Preferenze del tapis roulant, scelte sull'iPhone.
+public struct TreadmillPreferences: Codable, Equatable, Sendable {
+    /// Il Watch cambia da solo la velocità del nastro in base al battito.
+    public var autoSpeed: Bool
+    /// Il Watch non supera mai questa velocità (km/h).
+    public var maxSpeed: Double
+    /// Velocità a cui scendere se il battito supera il limite di sicurezza (km/h).
+    public var safeSpeed: Double
+
+    public static let maxSpeedRange = 3.0...12.0
+    public static let safeSpeedRange = 2.0...5.0
+
+    public init(autoSpeed: Bool = false, maxSpeed: Double = 8, safeSpeed: Double = 3.5) {
+        self.autoSpeed = autoSpeed
+        self.maxSpeed = maxSpeed
+        self.safeSpeed = safeSpeed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case autoSpeed
+        case maxSpeed
+        case safeSpeed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = TreadmillPreferences()
+        autoSpeed = try container.decodeIfPresent(Bool.self, forKey: .autoSpeed) ?? defaults.autoSpeed
+        maxSpeed = try container.decodeIfPresent(Double.self, forKey: .maxSpeed) ?? defaults.maxSpeed
+        safeSpeed = try container.decodeIfPresent(Double.self, forKey: .safeSpeed) ?? defaults.safeSpeed
+    }
+}
+
+/// Perché il Watch cambia la velocità.
+public enum SpeedChangeReason: String, Equatable, Sendable {
+    case faster
+    case slower
+    /// Battito oltre il limite di sicurezza.
+    case safety
+    /// Inizio di una fase di un allenamento personalizzato.
+    case newStep
+}
+
+/// Una velocità da mandare al tapis roulant.
+public struct SpeedChange: Equatable, Sendable {
+    /// km/h, arrotondata a 0,1.
+    public let speed: Double
+    public let reason: SpeedChangeReason
+
+    public init(speed: Double, reason: SpeedChangeReason) {
+        self.speed = speed
+        self.reason = reason
+    }
+
+    /// Testo da leggere a voce, senza punto finale.
+    public var announcement: String {
+        let value = RitmoFormat.speedNumber(speed)
+        switch reason {
+        case .faster: return "Aumento la velocità a \(value)"
+        case .slower: return "Abbasso la velocità a \(value)"
+        case .safety: return "Battito troppo alto: abbasso la velocità a \(value)"
+        case .newStep: return "Velocità \(value)"
+        }
+    }
+}
+
+/// Regola la velocità del tapis roulant per tenere il battito nell'obiettivo.
+///
+/// Regole di sicurezza:
+/// - non avvia e non ferma mai il nastro: cambia solo la velocità mentre gira;
+/// - non supera mai `maxSpeed`;
+/// - cambia di 0,3 km/h (0,5 se il battito è lontano) e al massimo ogni 45 s, perché il
+///   cuore reagisce con 30–60 s di ritardo;
+/// - accelera solo quando il coach lo permette (fine riscaldamento, fasi di lavoro);
+/// - se il battito supera il limite di sicurezza scende subito a `safeSpeed`, sempre;
+/// - se l'utente cambia velocità con i tasti o il telecomando, si ferma per 2 minuti.
+public struct TreadmillSpeedController: Sendable {
+    public var preferences: TreadmillPreferences
+
+    public var minimumSpeed = 2.0
+    public var smallStep = 0.3
+    public var largeStep = 0.5
+    /// Oltre questa distanza dall'obiettivo (bpm) il passo è più grande.
+    public var largeErrorThreshold = 10.0
+    public var adjustInterval: TimeInterval = 45
+    public var safetyRepeat: TimeInterval = 20
+    public var manualPause: TimeInterval = 120
+    /// Tempo che il nastro impiega a raggiungere la velocità chiesta.
+    public var rampTime: TimeInterval = 15
+    public var tolerance = 0.15
+    /// Allenamenti personalizzati, cambio di fase senza velocità ricordata: km/h per bpm
+    /// di differenza tra gli obiettivi.
+    public var speedPerBeat = 0.1
+    public var maxStepIncrease = 4.0
+    public var maxStepDecrease = 6.0
+
+    public private(set) var manualPauseUntil: Date?
+    private var commandedSpeed: Double?
+    private var commandedAt: Date?
+    private var lastAdjustment: Date?
+    private var lastSafety: Date?
+    /// Velocità usata l'ultima volta in ogni tipo di fase.
+    private var memory: [String: Double] = [:]
+
+    public init(preferences: TreadmillPreferences) {
+        self.preferences = preferences
+    }
+
+    private var maxSpeed: Double {
+        min(max(preferences.maxSpeed, minimumSpeed), TreadmillPreferences.maxSpeedRange.upperBound)
+    }
+
+    public func isPausedByUser(at date: Date) -> Bool {
+        manualPauseUntil.map { date < $0 } ?? false
+    }
+
+    /// Velocità letta dal tapis roulant. Se, passato il tempo di accelerazione, è diversa
+    /// da quella chiesta, l'ha cambiata l'utente: il Watch si ferma per un po'.
+    public mutating func observe(speed: Double, at date: Date) {
+        guard let commandedSpeed, let commandedAt,
+              date.timeIntervalSince(commandedAt) >= rampTime else { return }
+        if abs(speed - commandedSpeed) > tolerance {
+            manualPauseUntil = date.addingTimeInterval(manualPause)
+            self.commandedSpeed = nil
+            self.commandedAt = nil
+        }
+    }
+
+    /// Decide se cambiare velocità dopo un nuovo battito.
+    public mutating func adjust(for coach: CoachSnapshot, currentSpeed: Double, at date: Date) -> SpeedChange? {
+        guard currentSpeed > 0 else { return nil }
+        let bpm = coach.heartRate
+
+        // La sicurezza prima di tutto, anche se l'utente ha appena toccato i tasti.
+        if bpm >= coach.safetyLimit {
+            let safe = min(max(preferences.safeSpeed, minimumSpeed), maxSpeed)
+            guard currentSpeed > safe + 0.05 else { return nil }
+            if let lastSafety, date.timeIntervalSince(lastSafety) < safetyRepeat { return nil }
+            lastSafety = date
+            return command(safe, .safety, at: date)
+        }
+
+        guard coach.mode == .steady, !isPausedByUser(at: date) else { return nil }
+        if let lastAdjustment, date.timeIntervalSince(lastAdjustment) < adjustInterval { return nil }
+
+        let upper = coach.target.upperBound + coach.hysteresis
+        let lower = coach.target.lowerBound - coach.hysteresis
+        if bpm > upper {
+            guard coach.slowDownAllowed, coach.trend > -coach.trendThreshold else { return nil }
+            let step = bpm - upper > largeErrorThreshold ? largeStep : smallStep
+            let next = max(currentSpeed - step, minimumSpeed)
+            guard next < currentSpeed - 0.05 else { return nil }
+            return command(next, .slower, at: date)
+        }
+        if bpm < lower {
+            guard coach.speedUpAllowed, coach.trend < coach.trendThreshold else { return nil }
+            let step = lower - bpm > largeErrorThreshold ? largeStep : smallStep
+            let next = min(currentSpeed + step, maxSpeed)
+            guard next > currentSpeed + 0.05 else { return nil }
+            return command(next, .faster, at: date)
+        }
+        return nil
+    }
+
+    /// Inizio di una fase: torna alla velocità usata l'ultima volta in una fase uguale,
+    /// altrimenti la stima dalla differenza tra gli obiettivi. Accelera solo nelle fasi
+    /// di lavoro.
+    public mutating func beginStep(
+        _ step: PlannedStep,
+        after previous: PlannedStep?,
+        currentSpeed: Double,
+        at date: Date
+    ) -> SpeedChange? {
+        if let previous, currentSpeed > 0 {
+            memory[Self.key(for: previous)] = currentSpeed
+        }
+        guard currentSpeed > 0, !isPausedByUser(at: date) else { return nil }
+
+        var next: Double
+        if let remembered = memory[Self.key(for: step)] {
+            next = remembered
+        } else if let previous {
+            let difference = Self.middle(of: step.target) - Self.middle(of: previous.target)
+            next = currentSpeed + difference * speedPerBeat
+        } else {
+            return nil
+        }
+        next = min(next, currentSpeed + maxStepIncrease)
+        next = max(next, currentSpeed - maxStepDecrease)
+        if !step.allowsSpeedUp { next = min(next, currentSpeed) }
+        next = min(max(next, minimumSpeed), maxSpeed)
+        guard abs(next - currentSpeed) >= 0.1 else { return nil }
+        return command(next, .newStep, at: date)
+    }
+
+    private mutating func command(_ speed: Double, _ reason: SpeedChangeReason, at date: Date) -> SpeedChange {
+        let rounded = (speed * 10).rounded() / 10
+        commandedSpeed = rounded
+        commandedAt = date
+        lastAdjustment = date
+        return SpeedChange(speed: rounded, reason: reason)
+    }
+
+    static func key(for step: PlannedStep) -> String {
+        "\(step.kind.rawValue)-\(step.activity.rawValue)-\(Int(step.target.lowerBound))-\(Int(step.target.upperBound))"
+    }
+
+    static func middle(of range: ClosedRange<Double>) -> Double {
+        (range.lowerBound + range.upperBound) / 2
+    }
+}

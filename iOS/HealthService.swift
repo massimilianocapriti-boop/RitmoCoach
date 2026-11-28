@@ -78,10 +78,11 @@ final class HealthService {
 
     /// Apre l'app sul Watch e le chiede di avviare un allenamento di questo tipo.
     /// L'allenamento preciso lo manda `SettingsStore.sendStartRequest(for:)`.
-    func startWatchWorkout(for activity: ActivityKind) async throws {
+    /// "Al chiuso" dice al Watch di collegarsi al tapis roulant.
+    func startWatchWorkout(for activity: ActivityKind, onTreadmill: Bool = false) async throws {
         let configuration = HKWorkoutConfiguration()
         configuration.activityType = activity == .running ? .running : .walking
-        configuration.locationType = .outdoor
+        configuration.locationType = onTreadmill ? .indoor : .outdoor
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             store.startWatchApp(with: configuration) { success, error in
                 if let error {

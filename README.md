@@ -23,6 +23,22 @@ Nella scheda **Allenamento** dell'iPhone si sceglie l'allenamento e lo si avvia 
 2. poi apre l'app sul Watch con `HKHealthStore.startWatchApp(with:)`, che trasmette solo "corsa" o "camminata";
 3. il Watch parte subito: se la scelta precisa non è ancora arrivata usa un allenamento provvisorio della stessa attività (corsa lenta o camminata veloce) e lo sostituisce appena arriva, entro un minuto, senza fermare la sessione.
 
+### Tapis roulant (Kingsmith X21)
+
+Con l'interruttore **Sul tapis roulant** (scheda Allenamento sull'iPhone, oppure in cima all'elenco sul Watch) l'allenamento diventa al chiuso e il **Watch si collega via Bluetooth** al tapis roulant Kingsmith (es. X21, nome Bluetooth `KS-NACH-X21C`), senza iPhone in mezzo:
+
+- legge **velocità e distanza** del nastro, più precise di quelle stimate dal polso; le fasi a distanza usano la distanza del nastro;
+- con **Velocità automatica** (Profilo → Tapis roulant) **regola la velocità in base al battito** al posto delle indicazioni "accelera/rallenta":
+  - cambi di 0,3 km/h (0,5 se il battito è lontano dall'obiettivo), al massimo ogni 45 s;
+  - mai oltre la velocità massima scelta;
+  - accelera solo quando il coach lo permetterebbe: dopo il riscaldamento, nelle fasi di lavoro, mai nei 45 s dopo un cambio di fase;
+  - se il battito supera il limite di sicurezza scende subito alla velocità "battito troppo alto";
+  - negli allenamenti personalizzati, a ogni fase torna alla velocità usata l'ultima volta in una fase uguale (la prima volta la stima dalla differenza tra gli obiettivi);
+  - se cambi velocità con i tasti o il telecomando si ferma per 2 minuti;
+  - **non avvia e non ferma mai il nastro**, e agisce solo in modalità manuale.
+
+Il tapis roulant accetta una sola app alla volta: **chiudi KS Fit** prima di iniziare. Il protocollo (messaggi di testo in base64 con una tabella di sostituzione, diversa a seconda del firmware) è descritto dal progetto open source [QZ](https://github.com/cagnulein/qdomyos-zwift); RitmoCoach lo implementa da zero e riconosce da solo la tabella giusta.
+
 ## Struttura
 
 ```
@@ -97,6 +113,7 @@ Durante un allenamento Apple Watch fornisce alle app **battito**, **distanza**, 
 - Complicazione / Smart Stack per avviare l'allenamento dal quadrante.
 - Obiettivo di passo oltre che di battito nelle fasi degli allenamenti personalizzati.
 - Avviso pochi secondi prima della fine di una fase ("tra 10 secondi: recupero").
+- Tapis roulant: distanza del nastro salvata in Salute al posto di quella stimata dal polso; pendenza; altri modelli (protocollo standard FTMS).
 - Grafico del battito nello storico con le zone colorate.
 
 ---

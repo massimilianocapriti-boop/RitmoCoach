@@ -34,6 +34,10 @@ final class WorkoutManager: NSObject {
     private(set) var lastCue: CoachCue?
     private(set) var summary: WorkoutSummaryData?
     private(set) var errorMessage: String?
+    /// Allenamento al chiuso, collegato al tapis roulant.
+    private(set) var onTreadmill = false
+    /// Ultima velocità chiesta al tapis roulant.
+    private(set) var lastSpeedChange: SpeedChange?
 
     private var runningSpeed: Double?
     private var derivedSpeed: Double?
@@ -45,13 +49,44 @@ final class WorkoutManager: NSObject {
 
     /// Quanto manca alla fine della fase in corso (allenamenti personalizzati).
     var stepRemaining: StepRemaining? {
-        plan?.remaining(activeTime: builder?.elapsedTime ?? 0, distance: distance)
+        plan?.remaining(activeTime: builder?.elapsedTime ?? 0, distance: planDistance)
+    }
+
+    /// Distanza da mostrare: sul tapis roulant quella del nastro, più precisa del polso.
+    var shownDistance: Double {
+        onTreadmill && treadmill.distance.hasData ? treadmill.distance.total : distance
+    }
+
+    /// Distanza per le fasi a distanza. Resta sulla stessa fonte per tutto l'allenamento.
+    private var planDistance: Double {
+        onTreadmill ? treadmill.distance.total : distance
+    }
+
+    /// Il Watch sta regolando la velocità del nastro: non dice "accelera" o "rallenta".
+    var isAutoSpeedActive: Bool {
+        guard let speedController, treadmill.canSetSpeed else { return false }
+        return !speedController.isPausedByUser(at: Date())
+    }
+
+    /// Riga di stato del tapis roulant; `nil` se non c'è niente da segnalare.
+    var treadmillNotice: String? {
+        guard onTreadmill else { return nil }
+        guard treadmill.status == .ready, treadmill.reading.speed != nil else { return treadmill.statusText }
+        guard let speedController else { return nil }
+        if speedController.isPausedByUser(at: Date()) { return "Auto in pausa: velocità cambiata a mano" }
+        if !treadmill.canControl { return "Solo lettura: velocità manuale" }
+        if !treadmill.reading.isManualMode { return "Metti il tapis roulant in manuale" }
+        if !treadmill.reading.isRunning { return "Nastro fermo" }
+        return nil
     }
 
     @ObservationIgnored private let healthStore = HKHealthStore()
     @ObservationIgnored private var session: HKWorkoutSession?
     @ObservationIgnored private(set) var builder: HKLiveWorkoutBuilder?
     @ObservationIgnored private let feedback = CoachFeedback()
+    /// Collegamento Bluetooth con il tapis roulant (osservabile a parte).
+    @ObservationIgnored let treadmill = TreadmillLink()
+    @ObservationIgnored private var speedController: TreadmillSpeedController?
     @ObservationIgnored private var distanceSamples: [(date: Date, meters: Double)] = []
     /// Dopo un avvio dall'iPhone, fino a quando si può ancora sostituire
     /// l'allenamento provvisorio con quello scelto sull'iPhone.
@@ -80,13 +115,13 @@ final class WorkoutManager: NSObject {
 
     // MARK: - Controllo della sessione
 
-    func start(_ workout: WorkoutChoice, settings: AppSettings) async {
+    func start(_ workout: WorkoutChoice, settings: AppSettings, onTreadmill: Bool = false) async {
         guard session == nil else { return }
         provisionalUntil = nil
 
         let configuration = HKWorkoutConfiguration()
         configuration.activityType = workout.activity == .running ? .running : .walking
-        configuration.locationType = .outdoor
+        configuration.locationType = onTreadmill ? .indoor : .outdoor
 
         do {
             let session = try HKWorkoutSession(healthStore: healthStore, configuration: configuration)
@@ -101,6 +136,7 @@ final class WorkoutManager: NSObject {
             profile = settings.profile
             feedback.configure(settings.preferences)
             feedback.prepare()
+            startTreadmill(onTreadmill, settings: settings)
 
             let startDate = Date()
             setUp(workout, settings: settings, startTime: 0, startDistance: 0, at: startDate)
@@ -109,6 +145,7 @@ final class WorkoutManager: NSObject {
         } catch {
             errorMessage = "Impossibile avviare l'allenamento: \(error.localizedDescription)"
             stopPlanTimer()
+            stopTreadmill()
             session = nil
             builder = nil
             self.workout = nil
@@ -149,10 +186,12 @@ final class WorkoutManager: NSObject {
     func startFromPhone(configuration: HKWorkoutConfiguration, settings: AppSettings, request: StartRequest?) async {
         guard session == nil else { return }
         let activity: ActivityKind = configuration.activityType == .walking ? .walking : .running
+        // L'iPhone chiede "al chiuso" quando l'allenamento è sul tapis roulant.
+        let onTreadmill = configuration.locationType == .indoor
         if let request, request.isFresh(), request.workout.activity == activity {
-            await start(request.workout, settings: settings)
+            await start(request.workout, settings: settings, onTreadmill: onTreadmill)
         } else {
-            await start(.preset(.defaultGoal(for: activity)), settings: settings)
+            await start(.preset(.defaultGoal(for: activity)), settings: settings, onTreadmill: onTreadmill)
             if session != nil {
                 provisionalUntil = Date().addingTimeInterval(60)
             }
@@ -172,7 +211,7 @@ final class WorkoutManager: NSObject {
             request.workout,
             settings: settings,
             startTime: builder?.elapsedTime ?? 0,
-            startDistance: distance,
+            startDistance: planDistance,
             at: Date()
         )
     }
@@ -192,6 +231,8 @@ final class WorkoutManager: NSObject {
     func dismissSummary() {
         provisionalUntil = nil
         stopPlanTimer()
+        stopTreadmill()
+        onTreadmill = false
         summary = nil
         workout = nil
         plan = nil
@@ -225,13 +266,19 @@ final class WorkoutManager: NSObject {
     /// In pausa il tempo di allenamento si ferma, quindi anche le fasi.
     private func advancePlan() {
         guard sessionState == .running, var progress = plan, let builder else { return }
-        guard let event = progress.update(activeTime: builder.elapsedTime, distance: distance) else { return }
+        let previous = progress.currentStep
+        guard let event = progress.update(activeTime: builder.elapsedTime, distance: planDistance) else { return }
         plan = progress
         lastCue = nil
         switch event {
         case .stepStarted(let step):
-            coach?.beginStep(step, at: Date())
-            feedback.announceStep(step.announcement)
+            let now = Date()
+            coach?.beginStep(step, at: now)
+            var text = step.announcement
+            if let change = treadmillStepChange(step, previous: previous, at: now) {
+                text += " \(change.announcement)."
+            }
+            feedback.announceStep(text)
         case .completed:
             coach?.finishPlan()
             feedback.announceCompletion(WorkoutPlan.completionMessage)
@@ -255,10 +302,66 @@ final class WorkoutManager: NSObject {
         guard sessionState == .running, var engine = coach else { return }
         let cue = engine.process(heartRate: bpm, at: date)
         coach = engine
-        if let cue {
+        let change = adjustTreadmill(engine, at: date)
+
+        if let cue, !(isAutoSpeedActive && (cue.advice == .speedUp || cue.advice == .slowDown)) {
             lastCue = cue
-            feedback.deliver(cue, activity: engine.currentActivity)
+            // Battito troppo alto: si dice che il nastro sta rallentando, invece di "fermati".
+            let safetyText = cue.advice == .stop && change?.reason == .safety ? change.map { "\($0.announcement)." } : nil
+            feedback.deliver(cue, activity: engine.currentActivity, spokenOverride: safetyText)
+            if safetyText != nil { return }
         }
+        if let change {
+            feedback.announceSpeed("\(change.announcement).", faster: change.reason == .faster)
+        }
+    }
+
+    // MARK: - Tapis roulant
+
+    private func startTreadmill(_ enabled: Bool, settings: AppSettings) {
+        onTreadmill = enabled
+        lastSpeedChange = nil
+        speedController = enabled && settings.treadmill.autoSpeed
+            ? TreadmillSpeedController(preferences: settings.treadmill)
+            : nil
+        guard enabled else { return }
+        treadmill.onReading = { [weak self] reading in
+            self?.treadmillUpdated(reading)
+        }
+        treadmill.connect()
+    }
+
+    private func stopTreadmill() {
+        treadmill.onReading = nil
+        treadmill.disconnect()
+        speedController = nil
+    }
+
+    private func treadmillUpdated(_ reading: TreadmillReading) {
+        if let speed = reading.speed {
+            speedController?.observe(speed: speed, at: Date())
+        }
+    }
+
+    /// Velocità automatica dopo un nuovo battito.
+    private func adjustTreadmill(_ engine: CoachEngine, at date: Date) -> SpeedChange? {
+        guard speedController != nil, treadmill.canSetSpeed,
+              let speed = treadmill.reading.speed,
+              let snapshot = engine.snapshot(at: date),
+              let change = speedController?.adjust(for: snapshot, currentSpeed: speed, at: date),
+              treadmill.setSpeed(change.speed) else { return nil }
+        lastSpeedChange = change
+        return change
+    }
+
+    /// Velocità all'inizio di una fase di un allenamento personalizzato.
+    private func treadmillStepChange(_ step: PlannedStep, previous: PlannedStep?, at date: Date) -> SpeedChange? {
+        guard speedController != nil, treadmill.canSetSpeed,
+              let speed = treadmill.reading.speed,
+              let change = speedController?.beginStep(step, after: previous, currentSpeed: speed, at: date),
+              treadmill.setSpeed(change.speed) else { return nil }
+        lastSpeedChange = change
+        return change
     }
 
     private func updateDistance(_ meters: Double) {
@@ -289,6 +392,8 @@ final class WorkoutManager: NSObject {
         sessionState = state
         guard state == .ended, let builder else { return }
         stopPlanTimer()
+        let finalDistance = shownDistance
+        stopTreadmill()
 
         var workout: HKWorkout?
         do {
@@ -302,7 +407,7 @@ final class WorkoutManager: NSObject {
         summary = WorkoutSummaryData(
             title: self.workout?.title ?? "Allenamento",
             duration: workout?.duration ?? builder.elapsedTime,
-            distance: distance,
+            distance: finalDistance,
             averageHeartRate: averageHeartRate,
             activeEnergy: activeEnergy,
             timeInTargetFraction: coach?.timeInTargetFraction ?? 0,

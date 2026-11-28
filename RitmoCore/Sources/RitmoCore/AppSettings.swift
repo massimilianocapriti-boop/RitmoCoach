@@ -25,6 +25,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var preferences: CoachPreferences
     /// Allenamenti creati dall'utente sull'iPhone.
     public var customWorkouts: [CustomWorkout]
+    /// Tapis roulant: velocità automatica e limiti.
+    public var treadmill: TreadmillPreferences
 
     /// Oltre questo numero l'iPhone non ne fa creare altri: il contesto inviato
     /// al Watch ha un limite di dimensione.
@@ -33,17 +35,20 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(
         profile: HeartRateProfile = HeartRateProfile(),
         preferences: CoachPreferences = CoachPreferences(),
-        customWorkouts: [CustomWorkout] = []
+        customWorkouts: [CustomWorkout] = [],
+        treadmill: TreadmillPreferences = TreadmillPreferences()
     ) {
         self.profile = profile
         self.preferences = preferences
         self.customWorkouts = customWorkouts
+        self.treadmill = treadmill
     }
 
     private enum CodingKeys: String, CodingKey {
         case profile
         case preferences
         case customWorkouts
+        case treadmill
     }
 
     /// Legge anche le impostazioni salvate dalle versioni precedenti, che non
@@ -53,6 +58,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         profile = try container.decodeIfPresent(HeartRateProfile.self, forKey: .profile) ?? HeartRateProfile()
         preferences = try container.decodeIfPresent(CoachPreferences.self, forKey: .preferences) ?? CoachPreferences()
         customWorkouts = try container.decodeIfPresent([CustomWorkout].self, forKey: .customWorkouts) ?? []
+        treadmill = try container.decodeIfPresent(TreadmillPreferences.self, forKey: .treadmill) ?? TreadmillPreferences()
     }
 
     public static let storageKey = "ritmocoach.settings"

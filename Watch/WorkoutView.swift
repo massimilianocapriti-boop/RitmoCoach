@@ -53,7 +53,7 @@ private struct MetricsView: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(heartRateText)
-                        .font(.system(size: workoutManager.plan == nil ? 48 : 42, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: compact ? 40 : 48, weight: .semibold, design: .rounded).monospacedDigit())
                     Image(systemName: "heart.fill")
                         .font(.title3)
                 }
@@ -73,12 +73,40 @@ private struct MetricsView: View {
                         .background(color(for: cue.advice).opacity(0.35), in: Capsule())
                 }
 
-                Text("\(RitmoFormat.pace(metersPerSecond: workoutManager.speed)) /km · \(RitmoFormat.distance(meters: workoutManager.distance))")
-                    .font(.footnote.monospacedDigit())
+                if workoutManager.onTreadmill {
+                    Text(treadmillLine)
+                        .font(.footnote.monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    if let notice = workoutManager.treadmillNotice {
+                        Text(notice)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                } else {
+                    Text("\(RitmoFormat.pace(metersPerSecond: workoutManager.speed)) /km · \(RitmoFormat.distance(meters: workoutManager.shownDistance))")
+                        .font(.footnote.monospacedDigit())
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .scenePadding()
         }
+    }
+
+    /// Meno spazio per il battito quando ci sono fasi o tapis roulant.
+    private var compact: Bool {
+        workoutManager.plan != nil || workoutManager.onTreadmill
+    }
+
+    /// "8,5 km/h · 2,48 km · auto".
+    private var treadmillLine: String {
+        guard let speed = workoutManager.treadmill.reading.speed else {
+            return RitmoFormat.distance(meters: workoutManager.shownDistance)
+        }
+        let line = "\(RitmoFormat.speed(speed)) · \(RitmoFormat.distance(meters: workoutManager.shownDistance))"
+        return workoutManager.isAutoSpeedActive ? line + " · auto" : line
     }
 
     /// "Ripetuta 2 di 6 · 01:23" oppure "Allenamento completato".

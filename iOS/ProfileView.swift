@@ -62,6 +62,22 @@ struct ProfileView: View {
                 }
 
                 Section {
+                    Toggle("Velocità automatica", isOn: $store.settings.treadmill.autoSpeed)
+                    Stepper(value: $store.settings.treadmill.maxSpeed, in: TreadmillPreferences.maxSpeedRange, step: 0.5) {
+                        LabeledContent("Velocità massima", value: RitmoFormat.speed(store.settings.treadmill.maxSpeed))
+                    }
+                    .disabled(!store.settings.treadmill.autoSpeed)
+                    Stepper(value: $store.settings.treadmill.safeSpeed, in: TreadmillPreferences.safeSpeedRange, step: 0.5) {
+                        LabeledContent("Se il battito è troppo alto", value: RitmoFormat.speed(store.settings.treadmill.safeSpeed))
+                    }
+                    .disabled(!store.settings.treadmill.autoSpeed)
+                } header: {
+                    Text("Tapis roulant")
+                } footer: {
+                    Text("Per i tapis roulant Kingsmith, come l'X21. Il Watch cambia la velocità di 0,3–0,5 km/h alla volta, al massimo ogni 45 secondi, senza superare la velocità massima. Se il battito supera il limite di sicurezza scende subito alla velocità indicata. Non avvia e non ferma mai il nastro. Se cambi velocità con i tasti o il telecomando, si ferma per 2 minuti. Chiudi KS Fit prima di iniziare: il tapis roulant accetta una sola app alla volta.")
+                }
+
+                Section {
                     LabeledContent("Apple Watch", value: store.watchStatus)
                 }
             }

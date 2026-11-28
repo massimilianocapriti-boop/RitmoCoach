@@ -6,12 +6,23 @@ import RitmoCore
 struct StartView: View {
     @Environment(WorkoutManager.self) private var workoutManager
     @Environment(WatchSettingsStore.self) private var settingsStore
+    @AppStorage("ritmocoach.onTreadmill") private var onTreadmill = false
 
     var body: some View {
         let settings = settingsStore.settings
 
         NavigationStack {
             List {
+                Section {
+                    Toggle(isOn: $onTreadmill) {
+                        Label("Tapis roulant", systemImage: "figure.run.treadmill")
+                    }
+                } footer: {
+                    if onTreadmill {
+                        Text(treadmillFooter(settings.treadmill))
+                    }
+                }
+
                 if !settings.customWorkouts.isEmpty {
                     Section("I miei allenamenti") {
                         ForEach(settings.customWorkouts) { workout in
@@ -49,7 +60,7 @@ struct StartView: View {
     private func startButton(_ workout: WorkoutChoice, settings: AppSettings) -> some View {
         Button {
             Task {
-                await workoutManager.start(workout, settings: settings)
+                await workoutManager.start(workout, settings: settings, onTreadmill: onTreadmill)
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -61,6 +72,13 @@ struct StartView: View {
             }
             .padding(.vertical, 4)
         }
+    }
+
+    private func treadmillFooter(_ treadmill: TreadmillPreferences) -> String {
+        let start = treadmill.autoSpeed
+            ? "Velocità automatica fino a \(RitmoFormat.speed(treadmill.maxSpeed))."
+            : "Il Watch legge velocità e distanza."
+        return start + " Chiudi KS Fit sull'iPhone e avvia il nastro in modalità manuale."
     }
 
     private var errorBinding: Binding<Bool> {

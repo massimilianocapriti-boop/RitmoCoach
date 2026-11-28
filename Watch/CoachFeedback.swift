@@ -25,13 +25,19 @@ final class CoachFeedback {
         }
     }
 
-    func deliver(_ cue: CoachCue, activity: ActivityKind) {
+    /// - Parameter spokenOverride: testo da dire al posto di quello dell'indicazione.
+    func deliver(_ cue: CoachCue, activity: ActivityKind, spokenOverride: String? = nil) {
         if preferences.hapticsEnabled {
             playHaptic(for: cue.advice)
         }
         if preferences.voiceEnabled {
-            speak(cue.spokenText(for: activity, includeHeartRate: preferences.announceHeartRate))
+            speak(spokenOverride ?? cue.spokenText(for: activity, includeHeartRate: preferences.announceHeartRate))
         }
+    }
+
+    /// Il Watch ha cambiato la velocità del tapis roulant.
+    func announceSpeed(_ text: String, faster: Bool) {
+        announce(text, haptic: faster ? .directionUp : .directionDown)
     }
 
     /// Inizio di una fase di un allenamento personalizzato: si annuncia sempre,

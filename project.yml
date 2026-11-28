@@ -100,6 +100,7 @@ targets:
           - workout-processing
         NSHealthShareUsageDescription: RitmoCoach legge il battito per dirti se accelerare o rallentare.
         NSHealthUpdateUsageDescription: RitmoCoach salva i tuoi allenamenti in Salute.
+        NSBluetoothAlwaysUsageDescription: RitmoCoach si collega al tapis roulant per leggerne la velocità e regolarla in base al battito.
     entitlements:
       path: Watch/RitmoCoachWatch.entitlements
       properties:

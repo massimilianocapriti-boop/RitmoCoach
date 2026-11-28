@@ -13,6 +13,7 @@ struct StartWorkoutView: View {
     @State private var errorMessage: String?
     @State private var showingTemplates = false
     @State private var editing: CustomWorkout?
+    @AppStorage("ritmocoach.onTreadmill") private var onTreadmill = false
 
     var body: some View {
         let settings = settingsStore.settings
@@ -33,6 +34,16 @@ struct StartWorkoutView: View {
                             Image(systemName: "applewatch.radiowaves.left.and.right")
                                 .foregroundStyle(.green)
                         }
+                    }
+                }
+
+                Section {
+                    Toggle(isOn: $onTreadmill) {
+                        Label("Sul tapis roulant", systemImage: "figure.run.treadmill")
+                    }
+                } footer: {
+                    if onTreadmill {
+                        Text(treadmillFooter)
                     }
                 }
 
@@ -131,6 +142,14 @@ struct StartWorkoutView: View {
         }
     }
 
+    private var treadmillFooter: String {
+        let treadmill = settingsStore.settings.treadmill
+        let speed = treadmill.autoSpeed
+            ? "il Watch regola la velocità in base al battito, fino a \(RitmoFormat.speed(treadmill.maxSpeed))"
+            : "il Watch legge velocità e distanza dal tapis roulant (velocità automatica spenta nel Profilo)"
+        return "Prima chiudi KS Fit, poi avvia il nastro in modalità manuale: \(speed)."
+    }
+
     private var customFooter: String {
         if !settingsStore.canCreateCustomWorkout {
             return "Hai raggiunto il massimo di \(AppSettings.maxCustomWorkouts) allenamenti: eliminane uno per crearne un altro."
@@ -188,7 +207,7 @@ struct StartWorkoutView: View {
         defer { starting = nil }
         settingsStore.sendStartRequest(for: choice)
         do {
-            try await health.startWatchWorkout(for: choice.activity)
+            try await health.startWatchWorkout(for: choice.activity, onTreadmill: onTreadmill)
             started = choice
         } catch {
             started = nil
