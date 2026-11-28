@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ActivityKind: String, Codable, Sendable {
+public enum ActivityKind: String, Codable, CaseIterable, Sendable {
     case running
     case walking
 }
@@ -89,16 +89,12 @@ public enum WorkoutGoal: String, Codable, CaseIterable, Identifiable, Sendable {
         for profile: HeartRateProfile,
         preferences: CoachPreferences = CoachPreferences()
     ) -> CoachConfiguration {
-        let safety = profile.safetyLimit
-        let ideal = profile.heartRateRange(forReserve: reserveRange)
         // L'obiettivo non deve mai avvicinarsi al limite di sicurezza.
-        let upper = min(ideal.upperBound, safety - 5)
-        let lower = min(ideal.lowerBound, upper - 6)
         var configuration = CoachConfiguration(
             activity: activity,
             mode: mode,
-            target: lower...upper,
-            safetyLimit: safety
+            target: profile.safeTarget(profile.heartRateRange(forReserve: reserveRange)),
+            safetyLimit: profile.safetyLimit
         )
         configuration.warmUp = TimeInterval(max(preferences.warmUpMinutes, 0) * 60)
         return configuration

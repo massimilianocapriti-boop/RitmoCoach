@@ -23,10 +23,36 @@ public struct CoachPreferences: Codable, Equatable, Sendable {
 public struct AppSettings: Codable, Equatable, Sendable {
     public var profile: HeartRateProfile
     public var preferences: CoachPreferences
+    /// Allenamenti creati dall'utente sull'iPhone.
+    public var customWorkouts: [CustomWorkout]
 
-    public init(profile: HeartRateProfile = HeartRateProfile(), preferences: CoachPreferences = CoachPreferences()) {
+    /// Oltre questo numero l'iPhone non ne fa creare altri: il contesto inviato
+    /// al Watch ha un limite di dimensione.
+    public static let maxCustomWorkouts = 30
+
+    public init(
+        profile: HeartRateProfile = HeartRateProfile(),
+        preferences: CoachPreferences = CoachPreferences(),
+        customWorkouts: [CustomWorkout] = []
+    ) {
         self.profile = profile
         self.preferences = preferences
+        self.customWorkouts = customWorkouts
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case profile
+        case preferences
+        case customWorkouts
+    }
+
+    /// Legge anche le impostazioni salvate dalle versioni precedenti, che non
+    /// avevano gli allenamenti personalizzati: profilo e preferenze non si perdono.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        profile = try container.decodeIfPresent(HeartRateProfile.self, forKey: .profile) ?? HeartRateProfile()
+        preferences = try container.decodeIfPresent(CoachPreferences.self, forKey: .preferences) ?? CoachPreferences()
+        customWorkouts = try container.decodeIfPresent([CustomWorkout].self, forKey: .customWorkouts) ?? []
     }
 
     public static let storageKey = "ritmocoach.settings"

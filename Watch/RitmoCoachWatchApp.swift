@@ -52,7 +52,7 @@ struct RootView: View {
     var body: some View {
         if let summary = workoutManager.summary {
             SummaryView(summary: summary)
-        } else if workoutManager.goal != nil {
+        } else if workoutManager.workout != nil {
             WorkoutView()
         } else {
             StartView()

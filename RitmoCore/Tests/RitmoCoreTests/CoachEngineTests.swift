@@ -122,6 +122,79 @@ final class CoachEngineTests: XCTestCase {
         XCTAssertEqual(engine.smoothedHeartRate, 140)
     }
 
+    // MARK: - Fasi degli allenamenti personalizzati
+
+    private func plannedStep(_ kind: StepKind, _ activity: ActivityKind = .running, target: ClosedRange<Double>) -> PlannedStep {
+        PlannedStep(
+            number: 1,
+            label: kind.title,
+            kind: kind,
+            activity: activity,
+            length: .time(seconds: 600),
+            target: target,
+            intensity: .heartRate(lower: Int(target.lowerBound), upper: Int(target.upperBound))
+        )
+    }
+
+    func testNewStepChangesTargetAndWaitsBeforeSpeedUp() {
+        var engine = CoachEngine(configuration: makeConfiguration())
+        var cues = simulate(&engine, from: 0, through: 55) { _ in 138 }
+        // A 60 s inizia una ripetuta più veloce: il battito è ancora 138, sotto 150–160.
+        engine.beginStep(plannedStep(.work, target: 150...160), at: t0.addingTimeInterval(60))
+        XCTAssertEqual(engine.configuration.target, 150...160)
+        cues += simulate(&engine, from: 60, through: 150) { _ in 138 }
+        XCTAssertEqual(cues, [
+            Emitted(second: 10, advice: .keep),
+            Emitted(second: 105, advice: .speedUp), // 45 s dopo l'inizio della fase
+        ])
+    }
+
+    func testKeepIsRepeatedInNewStep() {
+        var engine = CoachEngine(configuration: makeConfiguration())
+        var cues = simulate(&engine, from: 0, through: 55) { _ in 138 }
+        engine.beginStep(plannedStep(.work, target: 132...144), at: t0.addingTimeInterval(60))
+        cues += simulate(&engine, from: 60, through: 120) { _ in 138 }
+        XCTAssertEqual(cues, [
+            Emitted(second: 10, advice: .keep),
+            Emitted(second: 70, advice: .keep),
+        ])
+    }
+
+    func testRecoveryNeverAsksToSpeedUp() {
+        var engine = CoachEngine(configuration: makeConfiguration())
+        engine.beginStep(plannedStep(.recovery, .walking, target: 120...130), at: t0)
+        let cues = simulate(&engine, from: 0, through: 300) { _ in 100 }
+        XCTAssertEqual(cues, [])
+        XCTAssertEqual(engine.currentActivity, .walking)
+        XCTAssertEqual(engine.status, .below)
+    }
+
+    func testRecoverySlowsDownAfterSettling() {
+        var engine = CoachEngine(configuration: makeConfiguration())
+        engine.beginStep(plannedStep(.recovery, .walking, target: 120...130), at: t0)
+        let cues = simulate(&engine, from: 0, through: 140) { _ in 150 }
+        XCTAssertEqual(cues, [
+            Emitted(second: 45, advice: .slowDown),
+            Emitted(second: 135, advice: .slowDown),
+        ])
+        XCTAssertEqual(CoachAdvice.slowDown.message(for: engine.currentActivity), "Rallenta il passo")
+    }
+
+    func testDangerIsImmediateEvenWhileSettling() {
+        var engine = CoachEngine(configuration: makeConfiguration())
+        engine.beginStep(plannedStep(.work, target: 150...160), at: t0)
+        let cues = simulate(&engine, from: 0, through: 5) { _ in 190 }
+        XCTAssertEqual(cues, [Emitted(second: 0, advice: .stop)])
+    }
+
+    func testFinishedPlanStopsAskingToSpeedUp() {
+        var engine = CoachEngine(configuration: makeConfiguration())
+        engine.beginStep(plannedStep(.work, target: 130...145), at: t0)
+        engine.finishPlan()
+        let cues = simulate(&engine, from: 0, through: 200) { _ in 100 }
+        XCTAssertEqual(cues, [])
+    }
+
     func testMessagesDependOnActivity() {
         XCTAssertEqual(CoachAdvice.speedUp.message(for: .running), "Aumenta il ritmo")
         XCTAssertEqual(CoachAdvice.speedUp.message(for: .walking), "Cammina più veloce")

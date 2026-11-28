@@ -50,11 +50,11 @@ final class SettingsStore: NSObject {
 
     /// Dice al Watch quale allenamento avviare. Va nel contesto, che arriva anche se
     /// l'app sul Watch è chiusa, e se il Watch è raggiungibile anche in un messaggio immediato.
-    func sendStartRequest(for goal: WorkoutGoal) {
+    func sendStartRequest(for workout: WorkoutChoice) {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled,
-              let requestData = try? StartRequest(goal: goal).encoded(),
+              let requestData = try? StartRequest(workout: workout).encoded(),
               let settingsData = try? settings.encoded() else { return }
         try? session.updateApplicationContext([
             AppSettings.contextKey: settingsData,
@@ -63,6 +63,26 @@ final class SettingsStore: NSObject {
         if session.isReachable {
             session.sendMessage([StartRequest.contextKey: requestData], replyHandler: nil, errorHandler: nil)
         }
+    }
+
+    // MARK: - Allenamenti personalizzati
+
+    var canCreateCustomWorkout: Bool {
+        settings.customWorkouts.count < AppSettings.maxCustomWorkouts
+    }
+
+    /// Aggiunge un allenamento nuovo o sostituisce quello con lo stesso identificativo.
+    /// Come ogni modifica alle impostazioni, viene salvato e mandato al Watch.
+    func saveCustomWorkout(_ workout: CustomWorkout) {
+        if let index = settings.customWorkouts.firstIndex(where: { $0.id == workout.id }) {
+            settings.customWorkouts[index] = workout
+        } else {
+            settings.customWorkouts.append(workout)
+        }
+    }
+
+    func deleteCustomWorkout(id: UUID) {
+        settings.customWorkouts.removeAll { $0.id == id }
     }
 }
 

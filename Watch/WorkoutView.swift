@@ -2,7 +2,8 @@ import SwiftUI
 import HealthKit
 import RitmoCore
 
-/// Allenamento in corso: scorri a sinistra per i comandi, a destra per i dati.
+/// Allenamento in corso: scorri a sinistra per i comandi, a destra per i dati e,
+/// negli allenamenti personalizzati, ancora a destra per l'elenco delle fasi.
 struct WorkoutView: View {
     @Environment(WorkoutManager.self) private var workoutManager
     @State private var selection = Page.metrics
@@ -10,6 +11,7 @@ struct WorkoutView: View {
     private enum Page {
         case controls
         case metrics
+        case plan
     }
 
     var body: some View {
@@ -19,6 +21,9 @@ struct WorkoutView: View {
             TabView(selection: $selection) {
                 ControlsView().tag(Page.controls)
                 MetricsView().tag(Page.metrics)
+                if workoutManager.plan != nil {
+                    PlanView().tag(Page.plan)
+                }
             }
             .onChange(of: workoutManager.sessionState) { _, _ in
                 // Dopo pausa/ripresa torna ai dati.
@@ -38,9 +43,17 @@ private struct MetricsView: View {
                     .font(.system(.title3, design: .rounded).monospacedDigit())
                     .foregroundStyle(.yellow)
 
+                if let plan = workoutManager.plan {
+                    Text(stepLine(plan))
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.cyan)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(heartRateText)
-                        .font(.system(size: 48, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: workoutManager.plan == nil ? 48 : 42, weight: .semibold, design: .rounded).monospacedDigit())
                     Image(systemName: "heart.fill")
                         .font(.title3)
                 }
@@ -49,6 +62,8 @@ private struct MetricsView: View {
                 Text(targetLine)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
                 if let cue = workoutManager.lastCue, context.date.timeIntervalSince(cue.date) < 30 {
                     Label(cue.advice.message(for: activity), systemImage: cue.advice.symbolName)
@@ -64,6 +79,13 @@ private struct MetricsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .scenePadding()
         }
+    }
+
+    /// "Ripetuta 2 di 6 · 01:23" oppure "Allenamento completato".
+    private func stepLine(_ plan: WorkoutPlan) -> String {
+        guard let step = plan.currentStep else { return "Allenamento completato" }
+        guard let remaining = workoutManager.stepRemaining else { return step.label }
+        return "\(step.label) · \(remaining.text)"
     }
 
     private var activity: ActivityKind {
@@ -105,6 +127,52 @@ private struct MetricsView: View {
         case .switchToWalk, .switchToRun: return .yellow
         case .stop: return .red
         }
+    }
+}
+
+/// Elenco delle fasi: fatte, in corso e da fare.
+private struct PlanView: View {
+    @Environment(WorkoutManager.self) private var workoutManager
+
+    var body: some View {
+        if let plan = workoutManager.plan {
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(plan.steps, id: \.number) { step in
+                        HStack(spacing: 8) {
+                            Image(systemName: symbol(for: step, in: plan))
+                                .foregroundStyle(color(for: step, in: plan))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(step.label)
+                                    .font(.footnote.weight(.semibold))
+                                Text("\(step.activity.title) \(step.length.shortText) · \(step.targetText)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .opacity(step.number <= plan.completedSteps ? 0.5 : 1)
+                        .id(step.number)
+                    }
+                }
+                .onAppear {
+                    proxy.scrollTo(min(plan.currentIndex + 1, plan.steps.count), anchor: .top)
+                }
+            }
+        }
+    }
+
+    private func isCurrent(_ step: PlannedStep, in plan: WorkoutPlan) -> Bool {
+        plan.currentStep?.number == step.number
+    }
+
+    private func symbol(for step: PlannedStep, in plan: WorkoutPlan) -> String {
+        if step.number <= plan.completedSteps { return "checkmark.circle.fill" }
+        return isCurrent(step, in: plan) ? "play.circle.fill" : "circle"
+    }
+
+    private func color(for step: PlannedStep, in plan: WorkoutPlan) -> Color {
+        if step.number <= plan.completedSteps { return .green }
+        return isCurrent(step, in: plan) ? .cyan : .secondary
     }
 }
 

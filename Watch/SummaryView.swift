@@ -8,9 +8,12 @@ struct SummaryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Text(summary.goal.title)
+                Text(summary.title)
                     .font(.headline)
                 SummaryRow(title: "Durata", value: RitmoFormat.duration(summary.duration), color: .yellow)
+                if let stepsText = summary.stepsText {
+                    SummaryRow(title: "Fasi completate", value: stepsText, color: .cyan)
+                }
                 SummaryRow(title: "Distanza", value: RitmoFormat.distance(meters: summary.distance), color: .green)
                 SummaryRow(title: "FC media", value: "\(Int(summary.averageHeartRate.rounded())) bpm", color: .red)
                 SummaryRow(

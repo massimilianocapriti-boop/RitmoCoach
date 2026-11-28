@@ -13,11 +13,13 @@ public struct StartRequest: Codable, Equatable, Sendable {
     /// Tolleranza per gli orologi di iPhone e Watch non perfettamente allineati.
     public static let clockTolerance: TimeInterval = 30
 
-    public let goal: WorkoutGoal
+    /// Allenamento pronto oppure personalizzato. Quello personalizzato viaggia per
+    /// intero, così il Watch non dipende dall'arrivo delle impostazioni aggiornate.
+    public let workout: WorkoutChoice
     public let requestedAt: Date
 
-    public init(goal: WorkoutGoal, requestedAt: Date = Date()) {
-        self.goal = goal
+    public init(workout: WorkoutChoice, requestedAt: Date = Date()) {
+        self.workout = workout
         self.requestedAt = requestedAt
     }
 

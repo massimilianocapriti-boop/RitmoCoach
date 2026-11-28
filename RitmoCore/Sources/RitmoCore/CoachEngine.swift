@@ -59,6 +59,12 @@ public struct CoachConfiguration: Equatable, Sendable {
     public var minRunDuration: TimeInterval = 60
     public var minWalkDuration: TimeInterval = 45
     public var maxWalkDuration: TimeInterval = 180
+    /// Allenamenti personalizzati: se `false` il coach non chiede di accelerare
+    /// (riscaldamento, recupero, defaticamento).
+    public var allowsSpeedUp = true
+    /// Allenamenti personalizzati: dopo un cambio di fase aspetta prima di dire
+    /// "accelera" o "rallenta", perché il cuore ha bisogno di tempo per adattarsi.
+    public var stepSettle: TimeInterval = 45
 
     public init(activity: ActivityKind, mode: CoachMode = .steady, target: ClosedRange<Double>, safetyLimit: Double) {
         self.activity = activity
@@ -73,7 +79,8 @@ public struct CoachConfiguration: Equatable, Sendable {
 /// Riceve i campioni di battito man mano che arrivano dal Watch e restituisce
 /// un `CoachCue` solo quando c'è qualcosa da dire.
 public struct CoachEngine: Sendable {
-    public let configuration: CoachConfiguration
+    /// Negli allenamenti personalizzati obiettivo e attività cambiano a ogni fase.
+    public private(set) var configuration: CoachConfiguration
 
     public private(set) var smoothedHeartRate: Double?
     public private(set) var status: HeartRateStatus?
@@ -96,11 +103,33 @@ public struct CoachEngine: Sendable {
     private var lastDangerCueDate: Date?
     private var phaseStart: Date?
     private var warmUpDone = false
+    /// Inizio della fase in corso di un allenamento personalizzato.
+    private var stepStart: Date?
 
     public init(configuration: CoachConfiguration) {
         self.configuration = configuration
         // Nel corsa/cammino si parte camminando (riscaldamento).
         currentActivity = configuration.mode == .runWalk ? .walking : configuration.activity
+    }
+
+    /// Passa a una nuova fase di un allenamento personalizzato: cambia obiettivo e
+    /// attività senza perdere la media del battito e le statistiche.
+    public mutating func beginStep(_ step: PlannedStep, at date: Date) {
+        configuration.mode = .steady
+        configuration.target = step.target
+        configuration.activity = step.activity
+        configuration.allowsSpeedUp = step.allowsSpeedUp
+        currentActivity = step.activity
+        stepStart = date
+        inTargetSince = nil
+        // "Sei in zona" si può dire di nuovo nella fase nuova.
+        lastCue = nil
+    }
+
+    /// Fine dell'allenamento personalizzato: resta l'obiettivo dell'ultima fase,
+    /// ma il coach non chiede più di accelerare.
+    public mutating func finishPlan() {
+        configuration.allowsSpeedUp = false
     }
 
     /// Frazione del tempo passato dentro l'obiettivo (0–1).
@@ -207,13 +236,15 @@ public struct CoachEngine: Sendable {
         let target = configuration.target
         let margin = configuration.hysteresis
         let trend = self.trend
+        // Subito dopo un cambio di fase il battito è ancora quello della fase prima.
+        let settling = stepStart.map { date.timeIntervalSince($0) < configuration.stepSettle } ?? false
 
         let desired: CoachAdvice?
         if bpm > target.upperBound + margin {
             // Se sta già scendendo in fretta, l'utente ha già rallentato: aspetta.
-            desired = trend <= -configuration.trendThreshold ? nil : .slowDown
+            desired = settling || trend <= -configuration.trendThreshold ? nil : .slowDown
         } else if bpm < target.lowerBound - margin {
-            if elapsed < configuration.warmUp {
+            if elapsed < configuration.warmUp || settling || !configuration.allowsSpeedUp {
                 desired = nil
             } else {
                 desired = trend >= configuration.trendThreshold ? nil : .speedUp

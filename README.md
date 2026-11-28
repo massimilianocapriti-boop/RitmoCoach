@@ -3,7 +3,17 @@
 App iPhone + Apple Watch che legge il battito cardiaco mentre corri o cammini e ti dice se **aumentare**, **diminuire** o **mantenere** il ritmo.
 
 - **Apple Watch** – avvia l'allenamento, legge battito, distanza, passo ed energia in tempo reale e ti guida con vibrazioni e voce. Funziona anche senza iPhone dietro.
-- **iPhone** – avvio dell'allenamento sul Watch, profilo cardiaco (età, FC a riposo, FC massima, limite di sicurezza), zone, preferenze del coach e storico degli allenamenti da Salute.
+- **iPhone** – avvio dell'allenamento sul Watch, creazione di allenamenti personalizzati, profilo cardiaco (età, FC a riposo, FC massima, limite di sicurezza), zone, preferenze del coach e storico degli allenamenti da Salute.
+
+### Allenamenti personalizzati
+
+Nella scheda **Allenamento** dell'iPhone, **Crea un allenamento** parte da un modello (ripetute a tempo, ripetute sui 1000 m, progressivo, corsa e cammino a tempo, camminata a intervalli, libero) che poi si modifica liberamente:
+
+- un allenamento è fatto di **blocchi**, e ogni blocco si può **ripetere** (es. 6 × (3 min veloce + 2 min piano));
+- ogni **fase** ha un tipo (riscaldamento, lavoro, recupero, defaticamento), corsa o cammino, una durata **a tempo o a distanza** e un obiettivo cardiaco: una **zona** del profilo oppure **battiti** scelti a mano;
+- l'obiettivo resta sempre almeno 5 bpm sotto il limite di sicurezza, come negli allenamenti pronti.
+
+Gli allenamenti arrivano al Watch con le impostazioni e si avviano dall'iPhone o dal Watch. Durante l'allenamento il Watch annuncia ogni fase a voce ("Ripetuta 2 di 6: corri 3 minuti, zona 4."), mostra quanto manca alla fine della fase e, scorrendo a destra, l'elenco delle fasi. Il coach chiede di accelerare solo nelle fasi di lavoro e, dopo ogni cambio di fase, aspetta 45 s prima di dire "accelera" o "rallenta", perché il cuore ha bisogno di tempo per adattarsi. Il tempo delle fasi si ferma in pausa.
 
 ### Avvio dall'iPhone
 
@@ -50,7 +60,7 @@ cd RitmoCore
 swift test
 ```
 
-I test simulano flussi di battito (in zona, sopra zona, riscaldamento, sovracorrezione, battito pericoloso, corsa/cammino) e verificano quali indicazioni escono e quando.
+I test simulano flussi di battito (in zona, sopra zona, riscaldamento, sovracorrezione, battito pericoloso, corsa/cammino, cambi di fase degli allenamenti personalizzati) e verificano quali indicazioni escono e quando. Controllano anche l'avanzamento delle fasi a tempo e a distanza, i testi letti a voce e la lettura delle impostazioni salvate dalle versioni precedenti.
 
 ## Come decide il coach
 
@@ -85,7 +95,8 @@ Durante un allenamento Apple Watch fornisce alle app **battito**, **distanza**, 
 
 - Vista live sull'iPhone durante l'allenamento (mirroring della sessione, iOS 17+).
 - Complicazione / Smart Stack per avviare l'allenamento dal quadrante.
-- Allenamenti personalizzati (intervalli, obiettivo di passo oltre che di battito).
+- Obiettivo di passo oltre che di battito nelle fasi degli allenamenti personalizzati.
+- Avviso pochi secondi prima della fine di una fase ("tra 10 secondi: recupero").
 - Grafico del battito nello storico con le zone colorate.
 
 ---

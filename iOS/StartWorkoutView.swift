@@ -2,26 +2,30 @@ import SwiftUI
 import RitmoCore
 
 /// Scelta dell'allenamento sull'iPhone: lo avvia sull'Apple Watch, che poi guida
-/// la corsa con voce e vibrazioni.
+/// la corsa con voce e vibrazioni. Qui si creano anche gli allenamenti personalizzati.
 struct StartWorkoutView: View {
     @Environment(SettingsStore.self) private var settingsStore
     @Environment(HealthService.self) private var health
 
-    @State private var selectedGoal: WorkoutGoal?
-    @State private var startingGoal: WorkoutGoal?
-    @State private var startedGoal: WorkoutGoal?
+    @State private var selected: WorkoutChoice?
+    @State private var starting: WorkoutChoice?
+    @State private var started: WorkoutChoice?
     @State private var errorMessage: String?
+    @State private var showingTemplates = false
+    @State private var editing: CustomWorkout?
 
     var body: some View {
+        let settings = settingsStore.settings
+
         NavigationStack {
             List {
-                if let startedGoal {
+                if let started {
                     Section {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Allenamento avviato sul Watch")
                                     .font(.headline)
-                                Text("\(startedGoal.title). Guarda il polso: il coach ti parla da lì. Per mettere in pausa o finire usa il Watch.")
+                                Text("\(started.title). Guarda il polso: il coach ti parla da lì. Per mettere in pausa o finire usa il Watch.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
@@ -33,33 +37,91 @@ struct StartWorkoutView: View {
                 }
 
                 Section {
+                    ForEach(settings.customWorkouts) { workout in
+                        Button {
+                            selected = .custom(workout)
+                        } label: {
+                            row(for: .custom(workout), detail: nil, profile: settings.profile)
+                        }
+                        .disabled(starting != nil)
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                settingsStore.deleteCustomWorkout(id: workout.id)
+                            } label: {
+                                Label("Elimina", systemImage: "trash")
+                            }
+                            Button {
+                                editing = workout
+                            } label: {
+                                Label("Modifica", systemImage: "pencil")
+                            }
+                            .tint(.blue)
+                        }
+                    }
+                    Button {
+                        showingTemplates = true
+                    } label: {
+                        Label("Crea un allenamento", systemImage: "plus.circle.fill")
+                    }
+                    .disabled(!settingsStore.canCreateCustomWorkout)
+                } header: {
+                    Text("I miei allenamenti")
+                } footer: {
+                    Text(customFooter)
+                }
+
+                Section {
                     ForEach(WorkoutGoal.allCases) { goal in
                         Button {
-                            selectedGoal = goal
+                            selected = .preset(goal)
                         } label: {
-                            row(for: goal)
+                            row(for: .preset(goal), detail: goal.detail, profile: settings.profile)
                         }
-                        .disabled(startingGoal != nil)
+                        .disabled(starting != nil)
                     }
                 } header: {
-                    Text("Scegli l'allenamento")
+                    Text("Allenamenti pronti")
                 } footer: {
                     Text("Tieni il Watch al polso e sbloccato. Stato del Watch: \(settingsStore.watchStatus).")
                 }
             }
             .navigationTitle("Allenamento")
             .confirmationDialog(
-                selectedGoal.map { "Avviare \($0.title) sul Watch?" } ?? "",
+                selected.map { "Avviare \($0.title) sul Watch?" } ?? "",
                 isPresented: confirmationBinding,
                 titleVisibility: .visible,
-                presenting: selectedGoal
-            ) { goal in
+                presenting: selected
+            ) { choice in
                 Button("Avvia sul Watch") {
-                    Task { await start(goal) }
+                    Task { await start(choice) }
+                }
+                if let workout = choice.customWorkout {
+                    Button("Modifica") {
+                        editing = workout
+                    }
+                    Button("Elimina", role: .destructive) {
+                        settingsStore.deleteCustomWorkout(id: workout.id)
+                    }
                 }
                 Button("Annulla", role: .cancel) {}
-            } message: { goal in
-                Text("Obiettivo: \(goal.targetDescription(for: settingsStore.settings.profile))")
+            } message: { choice in
+                Text(dialogMessage(for: choice, profile: settings.profile))
+            }
+            .sheet(isPresented: $showingTemplates) {
+                NavigationStack {
+                    TemplatePickerView {
+                        showingTemplates = false
+                    }
+                }
+                .environment(settingsStore)
+            }
+            .sheet(item: $editing) { workout in
+                NavigationStack {
+                    CustomWorkoutEditorView(workout: workout, isNew: false) {
+                        editing = nil
+                    }
+                }
+                .environment(settingsStore)
             }
             .alert("Avvio non riuscito", isPresented: errorBinding) {
                 Button("OK", role: .cancel) {}
@@ -69,26 +131,48 @@ struct StartWorkoutView: View {
         }
     }
 
-    private func row(for goal: WorkoutGoal) -> some View {
+    private var customFooter: String {
+        if !settingsStore.canCreateCustomWorkout {
+            return "Hai raggiunto il massimo di \(AppSettings.maxCustomWorkouts) allenamenti: eliminane uno per crearne un altro."
+        }
+        if settingsStore.settings.customWorkouts.isEmpty {
+            return "Ripetute, progressivi, corsa e cammino a tempo: scegli tu le fasi e il Watch ti guida una fase alla volta."
+        }
+        return "Tocca un allenamento per avviarlo, modificarlo o eliminarlo."
+    }
+
+    private func dialogMessage(for choice: WorkoutChoice, profile: HeartRateProfile) -> String {
+        switch choice {
+        case .preset(let goal):
+            return "Obiettivo: \(goal.targetDescription(for: profile))"
+        case .custom(let workout):
+            guard let first = workout.plannedSteps(for: profile).first else { return workout.summary }
+            return "\(workout.summary). Si parte con: \(first.label.lowercased()), \(first.length.shortText), \(first.targetText)."
+        }
+    }
+
+    private func row(for choice: WorkoutChoice, detail: String?, profile: HeartRateProfile) -> some View {
         HStack {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(goal.title)
+                    Text(choice.title)
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text(goal.detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text(goal.targetDescription(for: settingsStore.settings.profile))
+                    if let detail {
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(choice.targetDescription(for: profile))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             } icon: {
-                Image(systemName: goal.symbolName)
+                Image(systemName: choice.symbolName)
                     .foregroundStyle(.red)
             }
             Spacer()
-            if startingGoal == goal {
+            if starting == choice {
                 ProgressView()
             } else {
                 Image(systemName: "play.circle.fill")
@@ -99,23 +183,23 @@ struct StartWorkoutView: View {
         .padding(.vertical, 4)
     }
 
-    private func start(_ goal: WorkoutGoal) async {
-        startingGoal = goal
-        defer { startingGoal = nil }
-        settingsStore.sendStartRequest(for: goal)
+    private func start(_ choice: WorkoutChoice) async {
+        starting = choice
+        defer { starting = nil }
+        settingsStore.sendStartRequest(for: choice)
         do {
-            try await health.startWatchWorkout(for: goal)
-            startedGoal = goal
+            try await health.startWatchWorkout(for: choice.activity)
+            started = choice
         } catch {
-            startedGoal = nil
+            started = nil
             errorMessage = "Non riesco ad aprire RitmoCoach sul Watch (\(error.localizedDescription)). Controlla che il Watch sia al polso, sbloccato e vicino all'iPhone, poi riprova."
         }
     }
 
     private var confirmationBinding: Binding<Bool> {
         Binding(
-            get: { selectedGoal != nil },
-            set: { if !$0 { selectedGoal = nil } }
+            get: { selected != nil },
+            set: { if !$0 { selected = nil } }
         )
     }
 

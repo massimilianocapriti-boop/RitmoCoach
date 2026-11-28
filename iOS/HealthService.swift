@@ -78,9 +78,9 @@ final class HealthService {
 
     /// Apre l'app sul Watch e le chiede di avviare un allenamento di questo tipo.
     /// L'allenamento preciso lo manda `SettingsStore.sendStartRequest(for:)`.
-    func startWatchWorkout(for goal: WorkoutGoal) async throws {
+    func startWatchWorkout(for activity: ActivityKind) async throws {
         let configuration = HKWorkoutConfiguration()
-        configuration.activityType = goal.activity == .running ? .running : .walking
+        configuration.activityType = activity == .running ? .running : .walking
         configuration.locationType = .outdoor
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             store.startWatchApp(with: configuration) { success, error in

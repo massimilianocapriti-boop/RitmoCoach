@@ -50,6 +50,21 @@ public struct HeartRateProfile: Codable, Equatable, Sendable {
         heartRate(atReserve: fractions.lowerBound).rounded()...heartRate(atReserve: fractions.upperBound).rounded()
     }
 
+    /// Intervallo di battiti di una zona (1–5).
+    public func heartRateRange(forZone number: Int) -> ClosedRange<Double> {
+        let definitions = HeartRateZone.definitions
+        let index = min(max(number, 1), definitions.count) - 1
+        return heartRateRange(forReserve: definitions[index].reserve)
+    }
+
+    /// Adatta un obiettivo al profilo: il limite alto resta almeno 5 bpm sotto il
+    /// limite di sicurezza e l'intervallo è largo almeno 6 bpm.
+    public func safeTarget(_ ideal: ClosedRange<Double>) -> ClosedRange<Double> {
+        let upper = min(ideal.upperBound, safetyLimit - 5)
+        let lower = min(ideal.lowerBound, upper - 6)
+        return lower...upper
+    }
+
     /// Le 5 zone cardiache classiche, in battiti.
     public var zones: [HeartRateZone] {
         HeartRateZone.definitions.map { definition in

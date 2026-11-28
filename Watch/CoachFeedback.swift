@@ -34,6 +34,26 @@ final class CoachFeedback {
         }
     }
 
+    /// Inizio di una fase di un allenamento personalizzato: si annuncia sempre,
+    /// anche se l'annuncio del battito è spento.
+    func announceStep(_ text: String) {
+        announce(text, haptic: .start)
+    }
+
+    /// Fine di tutte le fasi di un allenamento personalizzato.
+    func announceCompletion(_ text: String) {
+        announce(text, haptic: .success)
+    }
+
+    private func announce(_ text: String, haptic: WKHapticType) {
+        if preferences.hapticsEnabled {
+            WKInterfaceDevice.current().play(haptic)
+        }
+        if preferences.voiceEnabled {
+            speak(text)
+        }
+    }
+
     func finish() {
         synthesizer.stopSpeaking(at: .immediate)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
