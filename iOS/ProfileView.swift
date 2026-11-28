@@ -71,6 +71,9 @@ struct ProfileView: View {
                         LabeledContent("Se il battito è troppo alto", value: RitmoFormat.speed(store.settings.treadmill.safeSpeed))
                     }
                     .disabled(!store.settings.treadmill.autoSpeed)
+                    NavigationLink("Diagnostica") {
+                        TreadmillLogView()
+                    }
                 } header: {
                     Text("Tapis roulant")
                 } footer: {

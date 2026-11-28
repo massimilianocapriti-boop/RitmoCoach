@@ -12,6 +12,7 @@ struct WorkoutView: View {
         case controls
         case metrics
         case plan
+        case treadmill
     }
 
     var body: some View {
@@ -23,6 +24,9 @@ struct WorkoutView: View {
                 MetricsView().tag(Page.metrics)
                 if workoutManager.plan != nil {
                     PlanView().tag(Page.plan)
+                }
+                if workoutManager.onTreadmill {
+                    TreadmillDiagnosticsView().tag(Page.treadmill)
                 }
             }
             .onChange(of: workoutManager.sessionState) { _, _ in
@@ -201,6 +205,31 @@ private struct PlanView: View {
     private func color(for step: PlannedStep, in plan: WorkoutPlan) -> Color {
         if step.number <= plan.completedSteps { return .green }
         return isCurrent(step, in: plan) ? .cyan : .secondary
+    }
+}
+
+/// Cosa si dicono Watch e tapis roulant: serve a capire dove si ferma il collegamento.
+private struct TreadmillDiagnosticsView: View {
+    @Environment(WorkoutManager.self) private var workoutManager
+    @State private var sent = false
+
+    var body: some View {
+        List {
+            Section {
+                Button(sent ? "Inviata all'iPhone" : "Invia all'iPhone") {
+                    workoutManager.sendTreadmillDiagnostics()
+                    sent = true
+                }
+            } footer: {
+                Text("Sull'iPhone: Profilo → Tapis roulant → Diagnostica.")
+            }
+            Section("Diagnostica") {
+                ForEach(Array(workoutManager.treadmillDiagnostics.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+            }
+        }
     }
 }
 

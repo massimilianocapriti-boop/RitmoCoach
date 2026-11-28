@@ -16,6 +16,12 @@ final class SettingsStore: NSObject {
     }
 
     private(set) var watchStatus = "In attesa…"
+    /// Ultima diagnostica del tapis roulant mandata dal Watch.
+    private(set) var treadmillLog: [String] = UserDefaults.standard.stringArray(forKey: SettingsStore.treadmillLogKey) ?? []
+    private(set) var treadmillLogDate: Date? = UserDefaults.standard.object(forKey: SettingsStore.treadmillLogDateKey) as? Date
+
+    static let treadmillLogKey = "ritmocoach.treadmillLog"
+    static let treadmillLogDateKey = "ritmocoach.treadmillLogDate"
 
     override init() {
         settings = AppSettings.load()
@@ -84,6 +90,13 @@ final class SettingsStore: NSObject {
     func deleteCustomWorkout(id: UUID) {
         settings.customWorkouts.removeAll { $0.id == id }
     }
+
+    fileprivate func receiveTreadmillLog(_ lines: [String], date: Date) {
+        treadmillLog = lines
+        treadmillLogDate = date
+        UserDefaults.standard.set(lines, forKey: Self.treadmillLogKey)
+        UserDefaults.standard.set(date, forKey: Self.treadmillLogDateKey)
+    }
 }
 
 extension SettingsStore: WCSessionDelegate {
@@ -102,6 +115,14 @@ extension SettingsStore: WCSessionDelegate {
     nonisolated func sessionDidDeactivate(_ session: WCSession) {
         // Succede quando si cambia Watch: riattiva per quello nuovo.
         WCSession.default.activate()
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard let lines = userInfo["treadmillLog"] as? [String] else { return }
+        let date = userInfo["treadmillLogDate"] as? Date ?? Date()
+        Task { @MainActor in
+            self.receiveTreadmillLog(lines, date: date)
+        }
     }
 
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {

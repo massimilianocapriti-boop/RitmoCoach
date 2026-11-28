@@ -35,32 +35,25 @@ final class KingsmithProtocolTests: XCTestCase {
         XCTAssertEqual(buffer.append(Array("XbWF1IG/XDmKX\r".utf8)), [Array("6mKXbWF1IG/XDmKX".utf8)])
     }
 
-    /// Un tapis roulant finto che usa la tabella `trueTable`.
-    private func treadmillReply(trueTable: Int, to bytes: [UInt8]) -> [UInt8] {
-        let reply: String
-        switch KingsmithCipher.decrypt(bytes, table: trueTable) {
-        case "shake": reply = "shake 00"
-        case "get_dn": reply = "get_dn KS-NACH-X21C-1751"
-        case "get_pk": reply = "get_pk a1b2c3"
-        case KingsmithCommand.subscribe: reply = "props CurrentSpeed 0 runState 0 ControlMode 2"
-        default: reply = "format error"
-        }
-        return KingsmithCipher.encrypt(reply, table: trueTable)
-    }
-
-    func testDetectsEveryTable() {
+    func testVerifiesTableOnlyFromData() {
         for trueTable in KingsmithCipher.tables.indices {
             var detector = KingsmithTableDetector()
-            for command in KingsmithCommand.safeHandshake {
-                XCTAssertTrue(detector.isUnambiguous(command), command)
-                _ = detector.decode(treadmillReply(trueTable: trueTable, to: KingsmithCipher.encrypt(command, table: 0)))
+            for reply in ["format error", "shake 00", "get_dn KS-NACH-X21C-1751", "get_pk a1b2c3"] {
+                _ = detector.decode(KingsmithCipher.encrypt(reply, table: trueTable))
                 XCTAssertTrue(detector.candidates.contains(trueTable), "tabella \(trueTable) scartata")
             }
-            for table in detector.candidates where detector.confirmed == nil {
-                let reply = treadmillReply(trueTable: trueTable, to: KingsmithCipher.encrypt(KingsmithCommand.subscribe, table: table))
-                if detector.probe(sentWith: table, reply: reply) { break }
+            // Senza dati del nastro nessuna tabella è verificata, anche se ne resta una sola.
+            XCTAssertNil(detector.verified, "tabella \(trueTable) verificata senza dati")
+
+            var lastText: String?
+            var lastMessage = ""
+            for i in 1...10 where detector.verified == nil {
+                lastMessage = "props CurrentSpeed \(2 + i % 7).\(i % 10) runState 1 ControlMode 1 RunningDistance \(i * 37) RunningSteps \(i * 52) spm \(100 + i * 7) RunningTotalTime \(i * 3)"
+                lastText = detector.decode(KingsmithCipher.encrypt(lastMessage, table: trueTable))
             }
-            XCTAssertEqual(detector.confirmed, trueTable)
+            XCTAssertEqual(detector.verified, trueTable)
+            XCTAssertEqual(lastText, lastMessage)
+            XCTAssertEqual(detector.best, trueTable)
         }
     }
 
@@ -68,9 +61,14 @@ final class KingsmithProtocolTests: XCTestCase {
         var detector = KingsmithTableDetector()
         XCTAssertNil(detector.decode(Array("%%%%".utf8)))
         XCTAssertEqual(detector.candidates.count, KingsmithCipher.tables.count)
-        // Nessuna risposta alla prova: non cambia niente.
-        XCTAssertFalse(detector.probe(sentWith: 2, reply: nil))
-        XCTAssertEqual(detector.candidates.count, KingsmithCipher.tables.count)
+        XCTAssertNil(detector.verified)
+        XCTAssertEqual(detector.best, 0)
+    }
+
+    func testDataQuality() {
+        XCTAssertEqual(KingsmithTableDetector.dataQuality("props CurrentSpeed 6.5 runState 1 mcu_version V12"), 2)
+        XCTAssertEqual(KingsmithTableDetector.dataQuality("props CurrXntSpeed 6.5"), 0)
+        XCTAssertEqual(KingsmithTableDetector.dataQuality("shake 00"), 0)
     }
 
     func testCommands() {

@@ -23,6 +23,15 @@ final class WatchSettingsStore: NSObject {
         }
     }
 
+    /// Diagnostica del tapis roulant: arriva all'iPhone anche se l'app lì è chiusa.
+    func sendTreadmillLog(_ lines: [String]) {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        WCSession.default.transferUserInfo([Self.treadmillLogKey: lines, Self.treadmillLogDateKey: Date()])
+    }
+
+    static let treadmillLogKey = "treadmillLog"
+    static let treadmillLogDateKey = "treadmillLogDate"
+
     fileprivate func receive(settings settingsData: Data?, start startData: Data?) {
         if let settingsData,
            let received = try? AppSettings.decoded(from: settingsData),

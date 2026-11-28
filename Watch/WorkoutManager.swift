@@ -86,6 +86,8 @@ final class WorkoutManager: NSObject {
     @ObservationIgnored private let feedback = CoachFeedback()
     /// Collegamento Bluetooth con il tapis roulant (osservabile a parte).
     @ObservationIgnored let treadmill = TreadmillLink()
+    /// Manda all'iPhone la diagnostica del tapis roulant (collegato da `AppDelegate`).
+    @ObservationIgnored var onTreadmillLog: (([String]) -> Void)?
     @ObservationIgnored private var speedController: TreadmillSpeedController?
     @ObservationIgnored private var distanceSamples: [(date: Date, meters: Double)] = []
     /// Dopo un avvio dall'iPhone, fino a quando si può ancora sostituire
@@ -331,6 +333,24 @@ final class WorkoutManager: NSObject {
         treadmill.connect()
     }
 
+    /// Diagnostica del collegamento: stato, cifratura e ultimi eventi.
+    var treadmillDiagnostics: [String] {
+        var lines = [
+            treadmill.statusText,
+            "Dispositivo: \(treadmill.deviceName ?? "nessuno")",
+            treadmill.cipherSummary,
+            "Messaggi ricevuti: \(treadmill.packetsReceived), con dati: \(treadmill.dataMessages)",
+        ]
+        if let speed = treadmill.reading.speed {
+            lines.append("Velocità \(RitmoFormat.speed(speed)), stato \(treadmill.reading.runState ?? -1), modalità \(treadmill.reading.controlMode ?? -1)")
+        }
+        return lines + treadmill.log
+    }
+
+    func sendTreadmillDiagnostics() {
+        onTreadmillLog?(treadmillDiagnostics)
+    }
+
     private func stopTreadmill() {
         treadmill.onReading = nil
         treadmill.disconnect()
@@ -393,6 +413,7 @@ final class WorkoutManager: NSObject {
         guard state == .ended, let builder else { return }
         stopPlanTimer()
         let finalDistance = shownDistance
+        if onTreadmill { sendTreadmillDiagnostics() }
         stopTreadmill()
 
         var workout: HKWorkout?

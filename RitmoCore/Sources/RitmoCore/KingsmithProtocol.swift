@@ -41,7 +41,7 @@ public enum KingsmithCipher {
         let substitution = tables[table]
         var base64: [UInt8] = []
         base64.reserveCapacity(cipher.count)
-        for byte in cipher {
+        for byte in cipher where ![0x00, 0x0A, 0x20].contains(byte) {
             guard let index = substitution.firstIndex(of: byte) else { return nil }
             base64.append(plain[index])
         }
@@ -80,49 +80,64 @@ public struct KingsmithPacketBuffer: Sendable {
     }
 }
 
-/// Capisce quale tabella usa il tapis roulant.
+/// Capisce quale tabella usa il tapis roulant, solo da quello che il tapis roulant manda.
 ///
-/// 1. I primi comandi dell'avvio (`KingsmithCommand.safeHandshake`) hanno la stessa forma
-///    con tutte le tabelle: si mandano subito e le risposte scartano le tabelle che
-///    producono testo senza senso. La tabella vera non viene mai scartata.
-/// 2. Se ne resta più di una, si manda `KingsmithCommand.subscribe` (diverso con ogni
-///    tabella) con una tabella alla volta: quella giusta non riceve "format error".
+/// - Ogni messaggio scarta le tabelle che lo trasformano in testo senza senso: la tabella
+///   vera non viene mai scartata, e un messaggio che nessuna tabella capisce non cambia niente.
+/// - I messaggi di dati ("props CurrentSpeed 6.5 …") danno punti alle tabelle che li leggono
+///   con chiavi conosciute e valori numerici: una tabella sbagliata li storpia.
+/// - Una tabella diventa **verificata** solo con prove positive: è l'unica rimasta e ha letto
+///   dati validi, oppure ha almeno 3 punti di vantaggio sulla seconda. Solo allora si mandano
+///   comandi di velocità. Non si verifica mai una tabella solo perché le altre sono scartate.
 public struct KingsmithTableDetector: Sendable {
     public private(set) var candidates: [Int] = Array(KingsmithCipher.tables.indices)
+    public private(set) var verified: Int?
+    private var evidence = Array(repeating: 0, count: KingsmithCipher.tables.count)
 
     public init() {}
 
     /// Tabella certa: solo con questa si mandano comandi di velocità.
-    public var confirmed: Int? {
-        candidates.count == 1 ? candidates[0] : nil
+    public var confirmed: Int? { verified }
+
+    /// Punti raccolti da una tabella (per la diagnostica).
+    public func score(of table: Int) -> Int { evidence[table] }
+
+    /// Tabella da usare per mandare comandi finché non ce n'è una verificata.
+    public var best: Int {
+        verified ?? candidates.min { lhs, rhs in
+            evidence[lhs] != evidence[rhs] ? evidence[lhs] > evidence[rhs] : lhs < rhs
+        } ?? 0
     }
 
-    /// Decodifica un messaggio del tapis roulant e restringe le tabelle possibili.
-    /// - Returns: il testo, solo se tutte le tabelle rimaste lo leggono allo stesso modo.
+    /// Decodifica un messaggio del tapis roulant e aggiorna le tabelle possibili.
+    /// - Returns: il testo letto con la tabella verificata; prima della verifica, solo se
+    ///   tutte le tabelle rimaste lo leggono allo stesso modo.
     public mutating func decode(_ packet: [UInt8]) -> String? {
-        var readings: [(table: Int, text: String)] = []
+        var texts: [Int: String] = [:]
         for table in candidates {
             if let text = KingsmithCipher.decrypt(packet, table: table), Self.isPlausible(text) {
-                readings.append((table, text))
+                texts[table] = text
             }
         }
-        // Un messaggio che nessuna tabella capisce non deve cancellarle tutte.
-        guard let first = readings.first else { return nil }
-        candidates = readings.map { $0.table }
-        return readings.allSatisfy({ $0.text == first.text }) ? first.text : nil
-    }
-
-    /// Esito della prova con una tabella: `true` se la tabella è confermata.
-    public mutating func probe(sentWith table: Int, reply: [UInt8]?) -> Bool {
-        guard candidates.contains(table), let reply else { return false }
-        guard let text = KingsmithCipher.decrypt(reply, table: table),
-              Self.isPlausible(text),
-              !text.hasPrefix("format") else {
-            if candidates.count > 1 { candidates.removeAll { $0 == table } }
-            return false
+        guard !texts.isEmpty else { return nil }
+        candidates = candidates.filter { texts[$0] != nil }
+        if let current = verified, texts[current] == nil { verified = nil }
+        for (table, text) in texts {
+            evidence[table] += Self.dataQuality(text)
         }
-        candidates = [table]
-        return true
+        if verified == nil {
+            let ranked = candidates.sorted { lhs, rhs in
+                evidence[lhs] != evidence[rhs] ? evidence[lhs] > evidence[rhs] : lhs < rhs
+            }
+            if ranked.count == 1, evidence[ranked[0]] > 0 {
+                verified = ranked[0]
+            } else if ranked.count > 1, evidence[ranked[0]] >= 3, evidence[ranked[0]] - evidence[ranked[1]] >= 3 {
+                verified = ranked[0]
+            }
+        }
+        if let verified { return texts[verified] }
+        let values = Set(texts.values)
+        return values.count == 1 ? values.first : nil
     }
 
     /// Il comando ha gli stessi byte con tutte le tabelle rimaste.
@@ -138,6 +153,24 @@ public struct KingsmithTableDetector: Sendable {
         return !firstWord.isEmpty && firstWord.unicodeScalars.allSatisfy {
             CharacterSet.letters.contains($0) || $0 == "_"
         }
+    }
+
+    static let knownKeys: Set<String> = [
+        "CurrentSpeed", "runState", "ControlMode", "RunningDistance",
+        "RunningSteps", "spm", "RunningTotalTime", "BurnCalories",
+    ]
+
+    /// Quante chiavi conosciute con valore numerico contiene un messaggio "props".
+    static func dataQuality(_ text: String) -> Int {
+        let tokens = text.split(separator: " ").map(String.init)
+        guard tokens.first == "props" else { return 0 }
+        var count = 0
+        var index = 1
+        while index + 1 < tokens.count {
+            if knownKeys.contains(tokens[index]), Double(tokens[index + 1]) != nil { count += 1 }
+            index += 2
+        }
+        return count
     }
 }
 

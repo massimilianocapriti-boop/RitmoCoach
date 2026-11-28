@@ -29,6 +29,9 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
             guard let self else { return }
             self.workoutManager.adopt(request, settings: self.settingsStore.settings)
         }
+        workoutManager.onTreadmillLog = { [weak self] lines in
+            self?.settingsStore.sendTreadmillLog(lines)
+        }
     }
 
     func handle(_ workoutConfiguration: HKWorkoutConfiguration) {

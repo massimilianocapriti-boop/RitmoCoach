@@ -27,9 +27,14 @@ final class TreadmillLink: NSObject {
     private(set) var status: Status = .idle
     private(set) var reading = TreadmillReading()
     private(set) var deviceName: String?
-    /// La cifratura è riconosciuta con certezza: si possono mandare comandi di velocità.
+    /// La tabella di cifratura è verificata dai dati: si possono mandare comandi di velocità.
     private(set) var canControl = false
     private(set) var distance = DistanceAccumulator()
+    /// Ultimi eventi del collegamento, per capire dove si ferma (pagina Diagnostica).
+    private(set) var log: [String] = []
+    /// Messaggi ricevuti / letti come dati.
+    private(set) var packetsReceived = 0
+    private(set) var dataMessages = 0
 
     /// Chiamato a ogni nuovo dato del tapis roulant.
     @ObservationIgnored var onReading: (@MainActor (TreadmillReading) -> Void)?
@@ -41,11 +46,13 @@ final class TreadmillLink: NSObject {
     @ObservationIgnored private var detector = KingsmithTableDetector()
     @ObservationIgnored private var wantsConnection = false
     @ObservationIgnored private var searchTimeout: Task<Void, Never>?
-    @ObservationIgnored private var handshakeTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionTask: Task<Void, Never>?
     @ObservationIgnored private var lastPacket: [UInt8]?
-    @ObservationIgnored private var packetCount = 0
+    @ObservationIgnored private var lastDataDate: Date?
+    @ObservationIgnored private var undecodedLogged = 0
+    @ObservationIgnored private let startDate = Date()
 
-    /// Nastro in movimento, in modalità manuale e cifratura certa.
+    /// Nastro in movimento, in modalità manuale e cifratura verificata.
     var canSetSpeed: Bool {
         status == .ready && canControl && reading.isRunning && reading.isManualMode
     }
@@ -57,6 +64,7 @@ final class TreadmillLink: NSObject {
         case .connecting: return "Mi collego…"
         case .handshake: return "Preparo il collegamento…"
         case .ready:
+            if dataMessages == 0 { return "Collegato, aspetto i dati…" }
             if !canControl { return "Tapis roulant: solo lettura" }
             if reading.controlMode == 0 { return "Tapis roulant in automatico" }
             return "Tapis roulant collegato"
@@ -65,6 +73,13 @@ final class TreadmillLink: NSObject {
         case .unauthorized: return "Bluetooth non autorizzato"
         case .disconnected: return "Tapis roulant scollegato"
         }
+    }
+
+    /// Riassunto del riconoscimento della cifratura, per la diagnostica.
+    var cipherSummary: String {
+        let candidates = detector.candidates.map { "\($0 + 1)" }.joined(separator: ",")
+        let verified = detector.verified.map { "\($0 + 1)" } ?? "nessuna"
+        return "Tabelle possibili: \(candidates) · verificata: \(verified)"
     }
 
     // MARK: - Comandi
@@ -76,6 +91,12 @@ final class TreadmillLink: NSObject {
         canControl = false
         detector = KingsmithTableDetector()
         buffer = KingsmithPacketBuffer()
+        packetsReceived = 0
+        dataMessages = 0
+        undecodedLogged = 0
+        lastDataDate = nil
+        log = []
+        record("Avvio collegamento")
         if let central {
             if central.state == .poweredOn { startSearch() }
         } else {
@@ -87,7 +108,7 @@ final class TreadmillLink: NSObject {
     func disconnect() {
         wantsConnection = false
         searchTimeout?.cancel()
-        handshakeTask?.cancel()
+        sessionTask?.cancel()
         central?.stopScan()
         if let peripheral {
             central?.cancelPeripheralConnection(peripheral)
@@ -101,10 +122,23 @@ final class TreadmillLink: NSObject {
     /// Chiede una nuova velocità. Restituisce `false` se in questo momento non si può.
     @discardableResult
     func setSpeed(_ kmh: Double) -> Bool {
-        guard canSetSpeed, let table = detector.confirmed else { return false }
+        guard canSetSpeed, let table = detector.verified else { return false }
         let command = KingsmithCommand.setSpeed(kmh)
+        record("→ \(command) (tab. \(table + 1))")
         Task { await self.write(command, table: table) }
         return true
+    }
+
+    // MARK: - Diagnostica
+
+    private func record(_ line: String) {
+        let seconds = Int(Date().timeIntervalSince(startDate)) % 10_000
+        log.append("\(seconds)s \(line)")
+        if log.count > 60 { log.removeFirst(log.count - 60) }
+    }
+
+    private static func short(_ text: String, _ length: Int = 70) -> String {
+        text.count > length ? String(text.prefix(length)) + "…" : text
     }
 
     // MARK: - Ricerca e collegamento
@@ -112,6 +146,7 @@ final class TreadmillLink: NSObject {
     private func startSearch() {
         guard wantsConnection, let central, central.state == .poweredOn else { return }
         status = .searching
+        record("Cerco dispositivi KS-…")
         central.scanForPeripherals(withServices: nil, options: nil)
         searchTimeout?.cancel()
         searchTimeout = Task { @MainActor [weak self] in
@@ -119,17 +154,21 @@ final class TreadmillLink: NSObject {
             guard let self, !Task.isCancelled, self.status == .searching else { return }
             self.central?.stopScan()
             self.status = .notFound
+            self.record("Nessun tapis roulant trovato in 20 s")
         }
     }
 
     fileprivate func centralChanged(_ state: CBManagerState) {
         switch state {
         case .poweredOn:
-            if wantsConnection && (status == .idle || status == .bluetoothOff) { startSearch() }
+            record("Bluetooth acceso")
+            if wantsConnection && peripheral == nil && status != .searching { startSearch() }
         case .poweredOff:
             status = .bluetoothOff
+            record("Bluetooth spento")
         case .unauthorized:
             status = .unauthorized
+            record("Bluetooth non autorizzato")
         default:
             break
         }
@@ -143,19 +182,22 @@ final class TreadmillLink: NSObject {
         peripheral.delegate = self
         deviceName = name
         status = .connecting
+        record("Trovato \(name), mi collego")
         central?.connect(peripheral, options: nil)
     }
 
     fileprivate func connected(_ peripheral: CBPeripheral) {
         guard peripheral == self.peripheral else { return }
+        record("Collegato, cerco i servizi")
         peripheral.discoverServices(nil)
     }
 
-    fileprivate func connectionLost(_ peripheral: CBPeripheral) {
+    fileprivate func connectionLost(_ peripheral: CBPeripheral, error: String?) {
         guard peripheral == self.peripheral else { return }
-        handshakeTask?.cancel()
+        sessionTask?.cancel()
         writeCharacteristic = nil
         buffer = KingsmithPacketBuffer()
+        record("Collegamento perso" + (error.map { ": \($0)" } ?? ""))
         guard wantsConnection else { return }
         status = .disconnected
         // Si ricollega appena il tapis roulant torna raggiungibile.
@@ -163,26 +205,47 @@ final class TreadmillLink: NSObject {
     }
 
     fileprivate func servicesFound(_ peripheral: CBPeripheral) {
-        for service in peripheral.services ?? [] {
+        let services = peripheral.services ?? []
+        record("Servizi: " + services.map(\.uuid.uuidString).joined(separator: ", "))
+        for service in services {
             peripheral.discoverCharacteristics(nil, for: service)
         }
     }
 
     fileprivate func characteristicsFound(_ peripheral: CBPeripheral, service: CBService) {
-        guard writeCharacteristic == nil else { return }
         let characteristics = service.characteristics ?? []
+        record("\(service.uuid.uuidString): " + characteristics.map { characteristic in
+            "\(characteristic.uuid.uuidString)[\(Self.describe(characteristic.properties))]"
+        }.joined(separator: " "))
+        guard writeCharacteristic == nil else { return }
         guard let write = characteristics.first(where: { KingsmithBluetooth.isWriteCharacteristic($0.uuid.uuidString) }),
               let notify = characteristics.first(where: { KingsmithBluetooth.isNotifyCharacteristic($0.uuid.uuidString) })
         else { return }
         writeCharacteristic = write
+        record("Uso \(write.uuid.uuidString) per scrivere e \(notify.uuid.uuidString) per ricevere")
         peripheral.setNotifyValue(true, for: notify)
     }
 
-    fileprivate func notificationsStarted(_ characteristic: CBCharacteristic) {
+    private static func describe(_ properties: CBCharacteristicProperties) -> String {
+        var parts: [String] = []
+        if properties.contains(.read) { parts.append("r") }
+        if properties.contains(.write) { parts.append("w") }
+        if properties.contains(.writeWithoutResponse) { parts.append("wn") }
+        if properties.contains(.notify) { parts.append("n") }
+        if properties.contains(.indicate) { parts.append("i") }
+        return parts.joined(separator: ",")
+    }
+
+    fileprivate func notificationsChanged(_ characteristic: CBCharacteristic, error: String?) {
+        if let error {
+            record("Notifiche non attivate: \(error)")
+            return
+        }
         guard characteristic.isNotifying, status == .connecting || status == .disconnected else { return }
-        handshakeTask?.cancel()
-        handshakeTask = Task { @MainActor [weak self] in
-            await self?.runHandshake()
+        record("Notifiche attive")
+        sessionTask?.cancel()
+        sessionTask = Task { @MainActor [weak self] in
+            await self?.runSession()
         }
     }
 
@@ -191,19 +254,34 @@ final class TreadmillLink: NSObject {
     fileprivate func received(_ data: Data) {
         for packet in buffer.append([UInt8](data)) {
             lastPacket = packet
-            packetCount += 1
+            packetsReceived += 1
             handle(packet)
         }
     }
 
     private func handle(_ packet: [UInt8]) {
-        let text: String?
-        if let table = detector.confirmed {
-            text = KingsmithCipher.decrypt(packet, table: table)
-        } else {
-            text = detector.decode(packet)
+        let wasVerified = detector.verified
+        let text = detector.decode(packet)
+        canControl = detector.verified != nil
+        if let verified = detector.verified, verified != wasVerified {
+            record("Tabella \(verified + 1) verificata dai dati")
+        } else if wasVerified != nil && detector.verified == nil {
+            record("Tabella non più valida: rifaccio il riconoscimento")
         }
-        guard let text, text.hasPrefix("props") else { return }
+        guard let text else {
+            if undecodedLogged < 8 {
+                undecodedLogged += 1
+                let raw = String(decoding: packet, as: UTF8.self)
+                record("← \(packet.count) byte non letti: \(Self.short(raw, 40)) · \(cipherSummary)")
+            }
+            return
+        }
+        if !text.hasPrefix("props") || dataMessages < 3 {
+            record("← \(Self.short(text))")
+        }
+        guard text.hasPrefix("props") else { return }
+        dataMessages += 1
+        lastDataDate = Date()
         reading.apply(props: text)
         if let counter = reading.distance {
             distance.add(counter: counter)
@@ -211,44 +289,51 @@ final class TreadmillLink: NSObject {
         onReading?(reading)
     }
 
-    /// Avvio: comandi uguali per tutte le tabelle, riconoscimento della tabella,
-    /// resto dell'avvio e richiesta dei dati.
-    private func runHandshake() async {
+    /// Avvio come quello dell'app ufficiale, poi richiesta dei dati ripetuta finché arrivano
+    /// (e di nuovo se smettono di arrivare). Finché la tabella non è verificata, la richiesta
+    /// si manda con una tabella possibile alla volta: quelle sbagliate ricevono "format error".
+    private func runSession() async {
         status = .handshake
         for command in KingsmithCommand.safeHandshake {
+            record("→ \(command.isEmpty ? "(vuoto)" : command)")
             _ = await request(command, table: 0)
             if Task.isCancelled { return }
         }
-        if detector.confirmed == nil {
-            for table in detector.candidates where detector.confirmed == nil {
-                let reply = await request(KingsmithCommand.subscribe, table: table, timeout: 1.5)
-                if Task.isCancelled { return }
-                if detector.probe(sentWith: table, reply: reply) { break }
-            }
-        }
-        if let table = detector.confirmed {
-            for command in KingsmithCommand.remainingHandshake() {
-                _ = await request(command, table: table)
-                if Task.isCancelled { return }
-            }
-            canControl = true
-        } else {
-            // Tabella incerta: si chiedono comunque i dati, ma niente comandi di velocità.
-            for table in detector.candidates {
-                _ = await request(KingsmithCommand.subscribe, table: table)
-                if Task.isCancelled { return }
-            }
-        }
         status = .ready
+        record(cipherSummary)
+
+        var round = 0
+        var initialized = Set<Int>()
+        while !Task.isCancelled {
+            let silent = lastDataDate.map { Date().timeIntervalSince($0) > 3 } ?? true
+            if silent {
+                let candidates = detector.candidates
+                let table = detector.verified ?? (candidates.isEmpty ? 0 : candidates[round % candidates.count])
+                if !initialized.contains(table) {
+                    initialized.insert(table)
+                    for command in KingsmithCommand.remainingHandshake().dropLast() {
+                        record("→ \(command) (tab. \(table + 1))")
+                        _ = await request(command, table: table)
+                        if Task.isCancelled { return }
+                    }
+                }
+                if round < 30 || round % 10 == 0 {
+                    record("→ richiesta dati (tab. \(table + 1))")
+                }
+                _ = await request(KingsmithCommand.subscribe, table: table, timeout: 1)
+                round += 1
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
 
     /// Manda un comando e aspetta la risposta (o la fine del tempo).
     private func request(_ text: String, table: Int, timeout: TimeInterval = 0.5) async -> [UInt8]? {
-        let before = packetCount
+        let before = packetsReceived
         await write(text, table: table)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if packetCount > before { return lastPacket }
+            if packetsReceived > before { return lastPacket }
             try? await Task.sleep(for: .milliseconds(50))
         }
         return nil
@@ -268,6 +353,10 @@ final class TreadmillLink: NSObject {
             }
             peripheral.writeValue(frame, for: characteristic, type: withoutResponse ? .withoutResponse : .withResponse)
         }
+    }
+
+    fileprivate func writeFailed(_ error: String) {
+        record("Scrittura non riuscita: \(error)")
     }
 }
 
@@ -301,14 +390,16 @@ extension TreadmillLink: CBCentralManagerDelegate {
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        let message = error?.localizedDescription
         MainActor.assumeIsolated {
-            self.connectionLost(peripheral)
+            self.connectionLost(peripheral, error: message)
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        let message = error?.localizedDescription
         MainActor.assumeIsolated {
-            self.connectionLost(peripheral)
+            self.connectionLost(peripheral, error: message)
         }
     }
 }
@@ -329,8 +420,9 @@ extension TreadmillLink: CBPeripheralDelegate {
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        let message = error?.localizedDescription
         MainActor.assumeIsolated {
-            self.notificationsStarted(characteristic)
+            self.notificationsChanged(characteristic, error: message)
         }
     }
 
@@ -338,6 +430,13 @@ extension TreadmillLink: CBPeripheralDelegate {
         guard let data = characteristic.value else { return }
         MainActor.assumeIsolated {
             self.received(data)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard let message = error?.localizedDescription else { return }
+        MainActor.assumeIsolated {
+            self.writeFailed(message)
         }
     }
 }
