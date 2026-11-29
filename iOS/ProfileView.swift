@@ -77,7 +77,7 @@ struct ProfileView: View {
                 } header: {
                     Text("Tapis roulant")
                 } footer: {
-                    Text("Per i tapis roulant Kingsmith, come l'X21. In base al battito il Watch cambia la velocità di 0,5 km/h alla volta, al massimo ogni 45 secondi, senza superare la velocità massima; al cambio di fase va subito alla velocità nuova. Se il battito supera il limite di sicurezza scende subito alla velocità indicata. Non avvia e non ferma mai il nastro. Se cambi velocità con i tasti o il telecomando, si ferma per 2 minuti. Negli allenamenti personalizzati puoi scegliere la velocità minima e massima di ogni fase. Chiudi KS Fit prima di iniziare: il tapis roulant accetta una sola app alla volta.")
+                    Text("Per i tapis roulant Kingsmith, come l'X21. In base al battito il Watch cambia la velocità di 0,5 km/h alla volta, al massimo ogni 45 secondi, senza superare la velocità massima; al cambio di fase va subito alla velocità nuova. Se il battito supera il limite di sicurezza scende subito alla velocità indicata. Non avvia e non ferma mai il nastro. Se cambi velocità con i tasti o il telecomando, si ferma per 1 minuto. Negli allenamenti personalizzati puoi scegliere la velocità minima e massima di ogni fase. Chiudi KS Fit prima di iniziare: il tapis roulant accetta una sola app alla volta.")
                 }
 
                 Section {

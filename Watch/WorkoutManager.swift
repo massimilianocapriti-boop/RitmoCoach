@@ -379,7 +379,7 @@ final class WorkoutManager: NSObject {
         speedController?.observe(speed: speed, at: now)
         if !wasPaused, speedController?.isPausedByUser(at: now) == true {
             // O l'utente ha usato i tasti, o il nastro non ha eseguito il comando.
-            treadmill.note("Auto in pausa 2 minuti: la velocità letta (\(RitmoFormat.speed(speed))) non è quella chiesta")
+            treadmill.note("Auto in pausa 1 minuto: la velocità letta (\(RitmoFormat.speed(speed))) non è quella chiesta")
         }
     }
 

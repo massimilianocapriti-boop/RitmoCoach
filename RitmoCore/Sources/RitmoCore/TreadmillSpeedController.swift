@@ -77,7 +77,8 @@ public struct SpeedChange: Equatable, Sendable {
 ///   nuova, con un solo comando;
 /// - accelera solo quando il coach lo permette (fine riscaldamento, fasi di lavoro);
 /// - se il battito supera il limite di sicurezza scende subito a `safeSpeed`, sempre;
-/// - se l'utente cambia velocità con i tasti o il telecomando, si ferma per 2 minuti;
+/// - se l'utente cambia velocità con i tasti o il telecomando, si ferma per 1 minuto
+///   (scelta dell'utente, 29/11/2026; prima erano 2);
 /// - nelle fasi con la velocità scelta dall'utente resta tra la sua minima e la sua massima
 ///   (la sicurezza può scendere sotto la minima).
 public struct TreadmillSpeedController: Sendable {
@@ -88,7 +89,7 @@ public struct TreadmillSpeedController: Sendable {
     public var speedStep = 0.5
     public var adjustInterval: TimeInterval = 45
     public var safetyRepeat: TimeInterval = 20
-    public var manualPause: TimeInterval = 120
+    public var manualPause: TimeInterval = 60
     /// Tempo che il nastro impiega a raggiungere la velocità chiesta, per i cambi piccoli.
     public var rampTime: TimeInterval = 15
     /// Per i salti grandi (es. da 4 a 8 km/h al cambio di fase) il nastro ci mette di più:

@@ -36,7 +36,7 @@ Con l'interruttore **Sul tapis roulant** (scheda Allenamento sull'iPhone, oppure
   - se il battito supera il limite di sicurezza scende subito alla velocità "battito troppo alto";
   - negli allenamenti personalizzati puoi scegliere per ogni fase la **velocità minima e massima** (es. corsa 6,5–8 km/h, camminata 4–5): la fase parte dalla massima e, se il battito supera l'obiettivo, il Watch scende fino alla minima e, quando il battito torna giù, risale fino alla massima. Con l'obiettivo **Tempo** conta solo il battito vicino al limite di sicurezza. Con minima e massima uguali la velocità resta fissa. Se il nastro è fermo, la velocità della fase si manda appena parte;
   - nelle fasi senza velocità scelta torna alla velocità usata l'ultima volta in una fase uguale, anche se l'avevi scelta con i tasti (la prima volta la stima dalla differenza tra gli obiettivi; con l'obiettivo Tempo non stima nulla);
-  - se cambi velocità con i tasti o il telecomando si ferma per 2 minuti;
+  - se cambi velocità con i tasti o il telecomando si ferma per 1 minuto;
   - **non avvia e non ferma mai il nastro**, e agisce solo in modalità manuale.
 
 Il tapis roulant accetta una sola app alla volta: **chiudi KS Fit** prima di iniziare. Il protocollo (messaggi di testo in base64 con una tabella di sostituzione, diversa a seconda del firmware) è descritto dal progetto open source [QZ](https://github.com/cagnulein/qdomyos-zwift); RitmoCoach lo implementa da zero e riconosce da solo la tabella giusta.

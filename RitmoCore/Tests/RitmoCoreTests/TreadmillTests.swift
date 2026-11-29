@@ -306,10 +306,11 @@ final class TreadmillSpeedControllerTests: XCTestCase {
         c.observe(speed: 9.5, at: at(300))
         XCTAssertTrue(c.isPausedByUser(at: at(301)))
         // Il recupero torna comunque alla sua velocità, e la pausa finisce.
-        XCTAssertEqual(c.beginStep(walk, after: run, currentSpeed: 9.5, at: at(400)), SpeedChange(speed: 4, reason: .newStep))
-        XCTAssertFalse(c.isPausedByUser(at: at(401)))
+        XCTAssertTrue(c.isPausedByUser(at: at(340)))
+        XCTAssertEqual(c.beginStep(walk, after: run, currentSpeed: 9.5, at: at(340)), SpeedChange(speed: 4, reason: .newStep))
+        XCTAssertFalse(c.isPausedByUser(at: at(341)))
         // La ripetuta dopo riprende i 9,5 scelti con i tasti.
-        XCTAssertEqual(c.beginStep(run, after: walk, currentSpeed: 4, at: at(460)), SpeedChange(speed: 9.5, reason: .newStep))
+        XCTAssertEqual(c.beginStep(run, after: walk, currentSpeed: 4, at: at(400)), SpeedChange(speed: 9.5, reason: .newStep))
     }
 
     func testSlowsDownWhenAboveTarget() {
@@ -351,16 +352,17 @@ final class TreadmillSpeedControllerTests: XCTestCase {
         XCTAssertEqual(c.adjust(for: coach(190, mode: .runWalk), currentSpeed: 6, at: at(100)), SpeedChange(speed: 3.5, reason: .safety))
     }
 
-    func testManualChangePausesForTwoMinutes() {
+    func testManualChangePausesForOneMinute() {
         var c = controller()
         XCTAssertEqual(c.adjust(for: coach(160), currentSpeed: 8, at: at(0))?.speed, 7.5)
         c.observe(speed: 7.9, at: at(10)) // il nastro sta ancora rallentando
         c.observe(speed: 7.5, at: at(20))
         XCTAssertFalse(c.isPausedByUser(at: at(20)))
-        c.observe(speed: 8.5, at: at(60)) // tasto o telecomando
-        XCTAssertTrue(c.isPausedByUser(at: at(179)))
+        c.observe(speed: 8.5, at: at(60)) // tasto o telecomando: pausa di 1 minuto
+        XCTAssertTrue(c.isPausedByUser(at: at(119)))
         XCTAssertNil(c.adjust(for: coach(160), currentSpeed: 8.5, at: at(100)))
-        XCTAssertEqual(c.adjust(for: coach(160), currentSpeed: 8.5, at: at(181)), SpeedChange(speed: 8, reason: .slower))
+        XCTAssertFalse(c.isPausedByUser(at: at(121)))
+        XCTAssertEqual(c.adjust(for: coach(160), currentSpeed: 8.5, at: at(121)), SpeedChange(speed: 8, reason: .slower))
     }
 
     func testStepChangesUseMemoryOrEstimate() {
