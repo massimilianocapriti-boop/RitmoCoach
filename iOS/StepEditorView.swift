@@ -178,7 +178,7 @@ struct StepEditorView: View {
         guard let speed = step.speed else {
             return "Se non la scegli, il Watch regola la velocità da solo in base al battito."
         }
-        var text = "La fase parte dalla velocità massima. Se il battito supera l'obiettivo, il Watch abbassa la velocità di 0,5 km/h alla volta, al massimo ogni 45 secondi, mai sotto la minima"
+        var text = "La fase parte subito dalla velocità massima, in un colpo solo. Se il battito supera l'obiettivo, il Watch abbassa la velocità di 0,5 km/h alla volta, al massimo ogni 45 secondi, mai sotto la minima"
         text += step.target.isFree
             ? " (con l'obiettivo Tempo, solo vicino al limite di sicurezza); quando il battito torna giù, la rialza fino alla massima."
             : "; quando il battito torna sotto l'obiettivo, la rialza fino alla massima."

@@ -267,6 +267,51 @@ final class TreadmillSpeedControllerTests: XCTestCase {
         XCTAssertNil(c.stepRange)
     }
 
+    /// Cambio di fase camminata → corsa: un solo comando fino alla velocità nuova, non passi
+    /// di 0,5. Il nastro ci mette di più per un salto grande: non è un cambio con i tasti.
+    func testWalkRunChangeIsOneJump() {
+        var c = controller()
+        let walk = step(.recovery, 120...132, speed: StepSpeed(minimum: 3.5, maximum: 3.5))
+        let run = step(.work, 130...145, speed: StepSpeed(minimum: 9, maximum: 9.5))
+        XCTAssertEqual(c.beginStep(run, after: walk, currentSpeed: 3.5, at: at(0)), SpeedChange(speed: 9.5, reason: .newStep))
+        // 6 km/h in più: dopo 20 e 40 s il nastro sta ancora accelerando.
+        c.observe(speed: 6, at: at(20))
+        c.observe(speed: 8.8, at: at(40))
+        XCTAssertFalse(c.isPausedByUser(at: at(40)))
+        c.observe(speed: 9.5, at: at(50))
+        XCTAssertFalse(c.isPausedByUser(at: at(50)))
+        // Ritorno alla camminata, sempre in un colpo.
+        XCTAssertEqual(c.beginStep(walk, after: run, currentSpeed: 9.5, at: at(180)), SpeedChange(speed: 3.5, reason: .newStep))
+        // Arrivato; poi i tasti: pausa come sempre.
+        c.observe(speed: 3.5, at: at(230))
+        XCTAssertFalse(c.isPausedByUser(at: at(230)))
+        c.observe(speed: 5, at: at(240))
+        XCTAssertTrue(c.isPausedByUser(at: at(241)))
+    }
+
+    /// Fasi "Tempo" senza velocità scelta: dalla seconda ripetuta tornano subito alla
+    /// velocità usata nella fase uguale, anche con un salto grande o dopo i tasti.
+    func testFreeStepsWithoutChosenSpeedRememberTheirSpeed() {
+        var c = controller()
+        let run = PlannedStep(number: 2, label: "Ripetuta", kind: .work, activity: .running,
+                              length: .time(seconds: 180), target: 156...163, intensity: .free)
+        let walk = PlannedStep(number: 3, label: "Recupero", kind: .recovery, activity: .walking,
+                               length: .time(seconds: 60), target: 156...163, intensity: .free)
+        // Prima ripetuta: niente da ricordare, l'utente sceglie con i tasti.
+        XCTAssertNil(c.beginStep(run, after: nil, currentSpeed: 4, at: at(0)))
+        XCTAssertNil(c.beginStep(walk, after: run, currentSpeed: 9, at: at(180)))
+        // Seconda ripetuta: da 4 a 9 in un colpo (+5, oltre il limite delle stime).
+        XCTAssertEqual(c.beginStep(run, after: walk, currentSpeed: 4, at: at(240)), SpeedChange(speed: 9, reason: .newStep))
+        // L'utente alza a 9,5 con i tasti: pausa.
+        c.observe(speed: 9.5, at: at(300))
+        XCTAssertTrue(c.isPausedByUser(at: at(301)))
+        // Il recupero torna comunque alla sua velocità, e la pausa finisce.
+        XCTAssertEqual(c.beginStep(walk, after: run, currentSpeed: 9.5, at: at(400)), SpeedChange(speed: 4, reason: .newStep))
+        XCTAssertFalse(c.isPausedByUser(at: at(401)))
+        // La ripetuta dopo riprende i 9,5 scelti con i tasti.
+        XCTAssertEqual(c.beginStep(run, after: walk, currentSpeed: 4, at: at(460)), SpeedChange(speed: 9.5, reason: .newStep))
+    }
+
     func testSlowsDownWhenAboveTarget() {
         var c = controller()
         // Sempre 0,5 km/h, vicino o lontano dall'obiettivo.
