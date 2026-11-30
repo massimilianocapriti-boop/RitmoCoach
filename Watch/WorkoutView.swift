@@ -18,6 +18,8 @@ struct WorkoutView: View {
     var body: some View {
         if workoutManager.sessionState == .ended {
             ProgressView("Salvataggio…")
+        } else if let question = workoutManager.repeatQuestion {
+            RepeatQuestionView(question: question)
         } else {
             TabView(selection: $selection) {
                 ControlsView().tag(Page.controls)
@@ -161,6 +163,65 @@ private struct MetricsView: View {
         case .keep: return .green
         case .switchToWalk, .switchToRun: return .yellow
         case .stop: return .red
+        }
+    }
+}
+
+/// Alla fine delle ripetute: "Ne vuoi un'altra?". Resta finché non rispondi o finisce la
+/// fase (di solito l'ultimo recupero); poi si prosegue con il piano.
+/// Il doppio tap con le dita (Watch Series 9 e successivi, Ultra 2) vale come "Sì".
+private struct RepeatQuestionView: View {
+    @Environment(WorkoutManager.self) private var workoutManager
+    let question: RepeatQuestion
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            VStack(spacing: 8) {
+                Text(statusLine)
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.cyan)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(question.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text("Ne vuoi un'altra?")
+                    .font(.body)
+                HStack(spacing: 8) {
+                    Button("No") {
+                        workoutManager.answerRepeatQuestion(more: false)
+                    }
+                    Button("Sì") {
+                        workoutManager.answerRepeatQuestion(more: true)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .modifier(DoubleTapAnswer())
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .scenePadding(.horizontal)
+        }
+    }
+
+    /// "Recupero · 01:43 · 128 bpm".
+    private var statusLine: String {
+        var parts: [String] = []
+        if let step = workoutManager.plan?.currentStep { parts.append(step.label) }
+        if let remaining = workoutManager.stepRemaining { parts.append(remaining.text) }
+        if workoutManager.heartRate > 0 { parts.append("\(Int(workoutManager.heartRate.rounded())) bpm") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Doppio tap = pulsante principale (da watchOS 11, sui Watch che lo supportano).
+private struct DoubleTapAnswer: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(watchOS 11.0, *) {
+            content.handGestureShortcut(.primaryAction)
+        } else {
+            content
         }
     }
 }

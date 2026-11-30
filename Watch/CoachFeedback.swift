@@ -42,8 +42,15 @@ final class CoachFeedback {
 
     /// Inizio di una fase di un allenamento personalizzato: si annuncia sempre,
     /// anche se l'annuncio del battito è spento.
-    func announceStep(_ text: String) {
-        announce(text, haptic: .start)
+    /// - Parameter asking: il testo contiene una domanda a cui rispondere sul Watch;
+    ///   la vibrazione è diversa, così si capisce anche senza voce.
+    func announceStep(_ text: String, asking: Bool = false) {
+        announce(text, haptic: asking ? .notification : .start)
+    }
+
+    /// Conferma di una risposta data sul Watch.
+    func confirm(_ text: String) {
+        announce(text, haptic: .click)
     }
 
     /// Fine di tutte le fasi di un allenamento personalizzato.

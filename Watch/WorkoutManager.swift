@@ -52,6 +52,9 @@ final class WorkoutManager: NSObject {
         plan?.remaining(activeTime: builder?.elapsedTime ?? 0, distance: planDistance)
     }
 
+    /// "Ne vuoi un'altra?" alla fine delle ripetute: si risponde sul Watch.
+    var repeatQuestion: RepeatQuestion? { plan?.repeatQuestion }
+
     /// Distanza da mostrare: sul tapis roulant quella del nastro, più precisa del polso.
     var shownDistance: Double {
         onTreadmill && treadmill.distance.hasData ? treadmill.distance.total : distance
@@ -291,11 +294,29 @@ final class WorkoutManager: NSObject {
             if let change = treadmillStepChange(step, previous: previous, at: now) {
                 text += " \(change.announcement)."
             }
-            feedback.announceStep(text)
+            // Ultimo recupero delle ripetute: nella stessa frase si chiede se farne un'altra.
+            let question = progress.repeatQuestion
+            if let question {
+                text += " \(question.spokenText)"
+            }
+            feedback.announceStep(text, asking: question != nil)
         case .completed:
             coach?.finishPlan()
             feedback.announceCompletion(WorkoutPlan.completionMessage)
         }
+    }
+
+    /// Risposta alla domanda sulle ripetute. "Sì" aggiunge una ripetuta dopo la fase in
+    /// corso; "no" lascia il piano com'è. Senza risposta, finita la fase si prosegue.
+    func answerRepeatQuestion(more: Bool) {
+        guard var progress = plan, progress.repeatQuestion != nil else { return }
+        if more {
+            progress.addRound()
+        } else {
+            progress.declineMoreRounds()
+        }
+        plan = progress
+        feedback.confirm(more ? RepeatQuestion.acceptedText : RepeatQuestion.declinedText)
     }
 
     // MARK: - Dati in arrivo

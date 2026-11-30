@@ -378,24 +378,27 @@ public struct CustomWorkout: Codable, Equatable, Hashable, Identifiable, Sendabl
     }
 
     /// Le fasi pronte per il Watch: obiettivo in battiti ed etichetta ("Ripetuta 2 di 6").
+    /// Le fasi dei blocchi ripetuti sanno a che giro appartengono (`repeatPosition`):
+    /// serve a chiedere, alla fine, se fare un'altra ripetuta.
     public func plannedSteps(for profile: HeartRateProfile) -> [PlannedStep] {
         var result: [PlannedStep] = []
-        for block in blocks where !block.steps.isEmpty {
+        for (blockIndex, block) in blocks.enumerated() where !block.steps.isEmpty {
             let repeats = block.effectiveRepeats
             for round in 1...repeats {
-                for step in block.steps {
-                    let label = repeats > 1 && step.kind == .work
-                        ? "Ripetuta \(round) di \(repeats)"
-                        : step.kind.title
+                for (index, step) in block.steps.enumerated() {
+                    let position = repeats > 1
+                        ? RepeatPosition(block: blockIndex, round: round, index: index, stepsPerRound: block.steps.count)
+                        : nil
                     result.append(PlannedStep(
                         number: result.count + 1,
-                        label: label,
+                        label: PlannedStep.label(for: step.kind, round: round, of: repeats),
                         kind: step.kind,
                         activity: step.activity,
                         length: step.length.sanitized,
                         target: step.resolvedTarget(for: profile),
                         intensity: step.target.sanitized,
-                        speed: step.speed?.sanitized
+                        speed: step.speed?.sanitized,
+                        repeatPosition: position
                     ))
                 }
             }

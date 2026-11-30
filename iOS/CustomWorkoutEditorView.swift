@@ -108,7 +108,11 @@ struct CustomWorkoutEditorView: View {
                     Text("Blocco \(index + 1)")
                 } footer: {
                     if block.repeats > 1 && !block.steps.isEmpty {
-                        Text("Le fasi di questo blocco si ripetono \(block.repeats) volte di seguito.")
+                        if block.steps.contains(where: { $0.kind == .work }) {
+                            Text("Le fasi di questo blocco si ripetono \(block.repeats) volte di seguito. All'ultimo giro il Watch ti chiede se ne vuoi un'altra: rispondi con Sì o No sul Watch, oppure con il doppio tap per dire sì.")
+                        } else {
+                            Text("Le fasi di questo blocco si ripetono \(block.repeats) volte di seguito.")
+                        }
                     }
                 }
             }

@@ -46,6 +46,8 @@ final class CustomWorkoutTests: XCTestCase {
         ])
         XCTAssertEqual(steps.map(\.number), Array(1...8))
         XCTAssertEqual(steps.map(\.allowsSpeedUp), [false, true, false, true, false, true, false, false])
+        XCTAssertEqual(steps.map { $0.repeatPosition?.round }, [nil, 1, 1, 2, 2, 3, 3, nil])
+        XCTAssertEqual(steps.map { $0.repeatPosition?.isLastOfRound }, [nil, false, true, false, true, false, true, nil])
     }
 
     func testTargetsFollowZonesAndSafetyLimit() {
@@ -189,6 +191,179 @@ final class CustomWorkoutTests: XCTestCase {
         let second = plan.update(activeTime: 65, distance: 110)
         XCTAssertEqual(second, .stepStarted(plan.steps[1]))
         XCTAssertEqual(plan.remaining(activeTime: 70, distance: 150), .distance(60))
+    }
+
+    // MARK: - Altre ripetute alla fine del blocco
+
+    /// 1 min riscaldamento + N × (1 min lavoro in zona 4 + 30 s recupero) + 1 min defaticamento.
+    /// Con N = 2: lavoro a 60 e 150 s, recupero a 120 e 210 s, defaticamento a 240 s.
+    private func shortIntervals(repeats: Int = 2) -> CustomWorkout {
+        CustomWorkout(name: "Ripetute", blocks: [
+            WorkoutBlock(steps: [
+                WorkoutStep(kind: .warmUp, activity: .running, length: .time(seconds: 60), target: .zone(2)),
+            ]),
+            WorkoutBlock(repeats: repeats, steps: [
+                WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 60), target: .zone(4)),
+                WorkoutStep(kind: .recovery, activity: .walking, length: .time(seconds: 30), target: .zone(1)),
+            ]),
+            WorkoutBlock(steps: [
+                WorkoutStep(kind: .coolDown, activity: .walking, length: .time(seconds: 60), target: .zone(1)),
+            ]),
+        ])
+    }
+
+    func testAsksForAnotherRepeatInLastRecovery() throws {
+        var plan = try XCTUnwrap(WorkoutChoice.custom(shortIntervals()).plan(for: profile))
+        XCTAssertNil(plan.repeatQuestion) // riscaldamento
+        for time in [60.0, 120, 150] {
+            _ = plan.update(activeTime: time, distance: 0)
+            XCTAssertNil(plan.repeatQuestion, "nessuna domanda a \(time) s")
+        }
+
+        // 210 s: inizia l'ultimo recupero, è il momento della domanda.
+        _ = plan.update(activeTime: 210, distance: 0)
+        let question = try XCTUnwrap(plan.repeatQuestion)
+        XCTAssertEqual(question, RepeatQuestion(stepNumber: 5, rounds: 2, duringWork: false))
+        XCTAssertEqual(question.title, "2 ripetute fatte")
+        XCTAssertEqual(question.spokenText, "Ripetute finite: ne vuoi fare un'altra? Rispondi sul Watch.")
+
+        // Sì: un giro in più dopo il recupero in corso, che non cambia.
+        XCTAssertTrue(plan.addRound())
+        XCTAssertNil(plan.repeatQuestion)
+        XCTAssertEqual(plan.steps.map(\.label), [
+            "Riscaldamento",
+            "Ripetuta 1 di 3", "Recupero",
+            "Ripetuta 2 di 3", "Recupero",
+            "Ripetuta 3 di 3", "Recupero",
+            "Defaticamento",
+        ])
+        XCTAssertEqual(plan.steps.map(\.number), Array(1...8))
+        XCTAssertEqual(plan.currentStep?.number, 5)
+        XCTAssertEqual(plan.remaining(activeTime: 220, distance: 0), .time(20))
+        XCTAssertEqual(plan.steps[5].target, plan.steps[3].target)
+        XCTAssertEqual(plan.steps[6].activity, .walking)
+        XCTAssertEqual(plan.steps[5].repeatPosition?.round, 3)
+
+        // 240 s: parte la ripetuta in più.
+        let extra = plan.update(activeTime: 240, distance: 0)
+        XCTAssertEqual(extra, .stepStarted(plan.steps[5]))
+        XCTAssertEqual(plan.currentStep?.announcement, "Ripetuta 3 di 3: corri 1 minuto, zona 4.")
+        XCTAssertNil(plan.repeatQuestion)
+
+        // 300 s: nel recupero nuovo si richiede. No: si passa al defaticamento.
+        _ = plan.update(activeTime: 300, distance: 0)
+        XCTAssertEqual(plan.repeatQuestion, RepeatQuestion(stepNumber: 7, rounds: 3, duringWork: false))
+        plan.declineMoreRounds()
+        XCTAssertNil(plan.repeatQuestion)
+        XCTAssertFalse(plan.addRound())
+        XCTAssertEqual(plan.steps.count, 8)
+        let coolDown = plan.update(activeTime: 330, distance: 0)
+        XCTAssertEqual(coolDown, .stepStarted(plan.steps[7]))
+        XCTAssertEqual(plan.currentStep?.kind, .coolDown)
+        XCTAssertEqual(plan.update(activeTime: 390, distance: 0), .completed)
+        XCTAssertEqual(plan.completedSteps, 8)
+    }
+
+    func testUnansweredQuestionEndsWithTheStep() throws {
+        var plan = try XCTUnwrap(WorkoutChoice.custom(shortIntervals()).plan(for: profile))
+        _ = plan.update(activeTime: 210, distance: 0)
+        XCTAssertNotNil(plan.repeatQuestion)
+        let next = plan.update(activeTime: 240, distance: 0)
+        XCTAssertEqual(next, .stepStarted(plan.steps[5]))
+        XCTAssertEqual(plan.currentStep?.kind, .coolDown)
+        XCTAssertNil(plan.repeatQuestion)
+        XCTAssertFalse(plan.addRound())
+        XCTAssertEqual(plan.steps.count, 6)
+    }
+
+    func testBlockWithoutRecoveryAsksDuringLastRepeat() throws {
+        // 3 × 1 min di lavoro di seguito: lavoro a 0, 60 e 120 s, defaticamento a 180 s.
+        let workout = CustomWorkout(name: "Allunghi", blocks: [
+            WorkoutBlock(repeats: 3, steps: [
+                WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 60), target: .zone(3)),
+            ]),
+            WorkoutBlock(steps: [
+                WorkoutStep(kind: .coolDown, activity: .walking, length: .time(seconds: 60), target: .zone(1)),
+            ]),
+        ])
+        var plan = try XCTUnwrap(WorkoutChoice.custom(workout).plan(for: profile))
+        _ = plan.update(activeTime: 60, distance: 0)
+        XCTAssertNil(plan.repeatQuestion)
+
+        _ = plan.update(activeTime: 120, distance: 0)
+        let question = try XCTUnwrap(plan.repeatQuestion)
+        XCTAssertTrue(question.duringWork)
+        XCTAssertEqual(question.rounds, 3)
+        XCTAssertEqual(question.title, "È l'ultima ripetuta")
+        XCTAssertEqual(question.spokenText, "È l'ultima ripetuta: alla fine ne vuoi un'altra? Rispondi sul Watch.")
+
+        XCTAssertTrue(plan.addRound())
+        XCTAssertEqual(plan.currentStep?.label, "Ripetuta 3 di 4")
+        XCTAssertEqual(plan.nextStep?.label, "Ripetuta 4 di 4")
+        _ = plan.update(activeTime: 180, distance: 0)
+        XCTAssertEqual(plan.repeatQuestion?.rounds, 4)
+    }
+
+    func testNoQuestionWithoutRepeatedWork() throws {
+        // Progressivo: nessun blocco ripetuto (10, 10, 5 e 5 minuti).
+        var progressive = try XCTUnwrap(WorkoutChoice.custom(WorkoutTemplate.progressive.make()).plan(for: profile))
+        for time in [0.0, 600, 1200, 1500] {
+            _ = progressive.update(activeTime: time, distance: 0)
+            XCTAssertNil(progressive.repeatQuestion, "nessuna domanda a \(time) s")
+        }
+
+        // Blocco ripetuto senza fasi di lavoro.
+        let easy = CustomWorkout(name: "Tranquillo", blocks: [
+            WorkoutBlock(repeats: 2, steps: [
+                WorkoutStep(kind: .recovery, activity: .walking, length: .time(seconds: 60), target: .zone(1)),
+            ]),
+        ])
+        var plan = try XCTUnwrap(WorkoutChoice.custom(easy).plan(for: profile))
+        _ = plan.update(activeTime: 60, distance: 0)
+        XCTAssertEqual(plan.currentIndex, 1)
+        XCTAssertNil(plan.repeatQuestion)
+    }
+
+    func testNoQuestionAfterThirtyRounds() throws {
+        var plan = try XCTUnwrap(WorkoutChoice.custom(shortIntervals(repeats: 29)).plan(for: profile))
+        // Recupero del giro 29: 60 + 28 × 90 + 60 = 2640 s.
+        _ = plan.update(activeTime: 2640, distance: 0)
+        XCTAssertEqual(plan.repeatQuestion?.rounds, 29)
+        XCTAssertTrue(plan.addRound())
+        // Recupero del giro 30: 60 + 29 × 90 + 60 = 2730 s. Basta domande.
+        _ = plan.update(activeTime: 2730, distance: 0)
+        XCTAssertEqual(plan.currentStep?.repeatPosition?.round, 30)
+        XCTAssertEqual(plan.currentStep?.kind, .recovery)
+        XCTAssertNil(plan.repeatQuestion)
+    }
+
+    func testExtraRoundOnlyChangesItsBlock() throws {
+        // Blocco 1: lavoro 0, recupero 60, lavoro 90, recupero 150 (+ giro in più: 180, 240).
+        let workout = CustomWorkout(name: "Due blocchi", blocks: [
+            WorkoutBlock(repeats: 2, steps: [
+                WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 60), target: .zone(4)),
+                WorkoutStep(kind: .recovery, activity: .running, length: .time(seconds: 30), target: .zone(1)),
+            ]),
+            WorkoutBlock(repeats: 2, steps: [
+                WorkoutStep(kind: .work, activity: .running, length: .time(seconds: 30), target: .zone(5)),
+                WorkoutStep(kind: .recovery, activity: .walking, length: .time(seconds: 30), target: .zone(1)),
+            ]),
+        ])
+        var plan = try XCTUnwrap(WorkoutChoice.custom(workout).plan(for: profile))
+        _ = plan.update(activeTime: 150, distance: 0)
+        XCTAssertEqual(plan.repeatQuestion?.stepNumber, 4)
+        XCTAssertTrue(plan.addRound())
+        XCTAssertEqual(plan.steps.map(\.label), [
+            "Ripetuta 1 di 3", "Recupero", "Ripetuta 2 di 3", "Recupero", "Ripetuta 3 di 3", "Recupero",
+            "Ripetuta 1 di 2", "Recupero", "Ripetuta 2 di 2", "Recupero",
+        ])
+
+        // 240 s: recupero del giro in più, si richiede.
+        _ = plan.update(activeTime: 240, distance: 0)
+        XCTAssertEqual(plan.repeatQuestion?.stepNumber, 6)
+        // Blocco 2 (da 270 s): lavoro 270, recupero 300, lavoro 330, recupero 360.
+        _ = plan.update(activeTime: 360, distance: 0)
+        XCTAssertEqual(plan.repeatQuestion, RepeatQuestion(stepNumber: 10, rounds: 2, duringWork: false))
     }
 
     // MARK: - Scelta dell'allenamento

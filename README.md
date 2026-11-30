@@ -15,6 +15,8 @@ Nella scheda **Allenamento** dell'iPhone, **Crea un allenamento** parte da un mo
 
 Gli allenamenti arrivano al Watch con le impostazioni e si avviano dall'iPhone o dal Watch. Durante l'allenamento il Watch annuncia ogni fase a voce ("Ripetuta 2 di 6: corri 3 minuti, zona 4."), mostra quanto manca alla fine della fase e, scorrendo a destra, l'elenco delle fasi. Il coach chiede di accelerare solo nelle fasi di lavoro e, dopo ogni cambio di fase, aspetta 45 s prima di dire "accelera" o "rallenta", perché il cuore ha bisogno di tempo per adattarsi. Il tempo delle fasi si ferma in pausa.
 
+**Altre ripetute.** All'ultimo giro di un blocco ripetuto (di solito all'inizio dell'ultimo recupero) il Watch chiede a voce "Ripetute finite: ne vuoi fare un'altra?" e mostra **Sì** e **No**. Con Sì aggiunge una ripetuta (lavoro e recupero) dopo la fase in corso e alla fine richiede; con No, o senza risposta entro la fine della fase, si prosegue con il piano. Il doppio tap con le dita (Watch Series 9 e successivi, Ultra 2) vale come Sì. Si risponde sul Watch perché Apple non permette alle app del Watch di riconoscere la voce.
+
 ### Avvio dall'iPhone
 
 Nella scheda **Allenamento** dell'iPhone si sceglie l'allenamento e lo si avvia sul Watch:
@@ -80,7 +82,7 @@ cd RitmoCore
 swift test
 ```
 
-I test simulano flussi di battito (in zona, sopra zona, riscaldamento, sovracorrezione, battito pericoloso, corsa/cammino, cambi di fase degli allenamenti personalizzati) e verificano quali indicazioni escono e quando. Controllano anche l'avanzamento delle fasi a tempo e a distanza, i testi letti a voce e la lettura delle impostazioni salvate dalle versioni precedenti.
+I test simulano flussi di battito (in zona, sopra zona, riscaldamento, sovracorrezione, battito pericoloso, corsa/cammino, cambi di fase degli allenamenti personalizzati) e verificano quali indicazioni escono e quando. Controllano anche l'avanzamento delle fasi a tempo e a distanza, la domanda sulle ripetute in più, i testi letti a voce e la lettura delle impostazioni salvate dalle versioni precedenti.
 
 ## Come decide il coach
 
