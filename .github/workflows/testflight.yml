@@ -15,7 +15,10 @@ concurrency:
 jobs:
   upload:
     name: Firma e carica su TestFlight
-    runs-on: macos-latest
+    # Mac con Xcode 27 (SDK iOS 27): da aprile 2027 Apple accetta solo build fatte con
+    # questo SDK (avviso ITMS-90725). Con "macos-latest", da fine novembre 2026 la sera
+    # nessun Mac si liberava entro 15 minuti e il lavoro veniva annullato.
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
